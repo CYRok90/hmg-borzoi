@@ -39,6 +39,16 @@ describe("parseReadableDuration", () => {
     expect(parseReadableDuration("1 day, 2 hours, 3 minutes and 4 seconds")).toBe(93784);
   });
 
+  it("matches the 30.5-day month boundary in ClickHouse", () => {
+    expect(parseReadableDuration("30 days, 11 hours, 59 minutes and 59 seconds")).toBe(2_635_199);
+    expect(parseReadableDuration("1 month")).toBe(2_635_200);
+  });
+
+  it("applies a leading minus sign to the entire duration", () => {
+    expect(parseReadableDuration("-5 seconds")).toBe(-5);
+    expect(parseReadableDuration("-1 minute and 5 seconds")).toBe(-65);
+  });
+
   it("returns null when there is no duration", () => {
     expect(parseReadableDuration("never attempted")).toBeNull();
     expect(parseReadableDuration(undefined)).toBeNull();
@@ -105,6 +115,8 @@ describe("DataTable with readable sorting functions", () => {
       { name: "b", age: "2 minutes and 5 seconds" },
       { name: "c", age: "1 hour, 1 minute and 1 second" },
       { name: "d", age: "never attempted" },
+      { name: "e", age: "-5 seconds" },
+      { name: "f", age: "2 seconds" },
     ];
 
     render(<DataTable columns={ageColumns} data={ageData} disableVirtualization />);
@@ -113,6 +125,6 @@ describe("DataTable with readable sorting functions", () => {
     fireEvent.click(header); // asc
     fireEvent.click(header); // desc
 
-    expect(renderedOrder().map((text) => text[0])).toEqual(["c", "b", "a", "d"]);
+    expect(renderedOrder().map((text) => text[0])).toEqual(["c", "b", "a", "f", "e", "d"]);
   });
 });

@@ -77,7 +77,7 @@ export interface DDLQueueItem {
   initiator_host?: string;
   status?: string;
   create_time?: string;
-  age_seconds?: number;
+  age_seconds?: number | string;
   age?: string;
   exception_text?: string;
 }

@@ -13,7 +13,6 @@ import { ChartLoadingBar, useLoadingBarVisibilityState } from "@/components/clus
 import type { NodeNameResolver } from "@/components/cluster-detail/shared/lib/nodeHost";
 import { getNodeLabelFromHost } from "@/components/cluster-detail/shared/lib/nodeHost";
 import { DataTable, FilterTh } from "@/components/ui/data-table";
-import { readableSizeSortingFn } from "@/lib/utils/readable-sort";
 
 interface FailedQueriesTableProps {
   failedQueries: FailedQuery[];
@@ -209,8 +208,9 @@ export function FailedQueriesTable({ failedQueries, loadingFailed, timezone, sel
       },
     },
     {
-      accessorKey: "readable_memory_usage",
-      sortingFn: readableSizeSortingFn<FailedQuery>(),
+      id: "memory_usage",
+      accessorFn: (row) => Number(row.memory_usage),
+      sortDescFirst: false,
       header: "Memory",
       size: 80,
       meta: { align: "right" as const },

@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { ChartInfo } from "@/components/ChartInfo";
 import { DataTable } from "@/components/ui/data-table";
-import { readableDurationSortingFn } from "@/lib/utils/readable-sort";
+import { parseReadableDuration } from "@/lib/utils/readable-sort";
 import type { DDLQueueItem } from "../../hooks/useOperationsData";
 import { ChartLoadingBar, useLoadingBarVisibilityState } from "@/components/cluster-detail/shared/charts/ChartLoadingBar";
 import { PanelLoader } from "@/components/ui/loading-spinner";
@@ -55,13 +55,16 @@ export function DDLQueuePanel({ data, loading, selectedNodes, timezone, nodeName
       },
     },
     {
-      accessorKey: "age",
-      sortingFn: readableDurationSortingFn<DDLQueueItem>(),
+      id: "age",
+      accessorFn: (row) => row.age_seconds == null
+        ? parseReadableDuration(row.age) ?? undefined
+        : Number(row.age_seconds),
+      sortDescFirst: false,
       header: "Age",
       size: 100,
       meta: { align: "right" as const, truncate: false as const },
       cell: ({ row }) => {
-        const seconds = row.original.age_seconds ?? 0;
+        const seconds = Number(row.original.age_seconds ?? 0);
         return (
           <Badge variant={seconds > 300 ? "destructive" : "outline"} className="text-xs">
             {row.original.age ?? "—"}

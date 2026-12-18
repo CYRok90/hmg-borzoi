@@ -45,7 +45,7 @@ export function parseReadableSize(value: unknown): number | null {
 
 const SECONDS_PER_UNIT: Record<string, number> = {
   year: 365 * 86_400,
-  month: 30 * 86_400,
+  month: 30.5 * 86_400, // Match ClickHouse's formatReadableTimeDelta.
   week: 7 * 86_400,
   day: 86_400,
   hour: 3_600,
@@ -72,7 +72,8 @@ export function parseReadableDuration(value: unknown): number | null {
     total += Number(part[1]) * SECONDS_PER_UNIT[part[2].toLowerCase()];
     matched = true;
   }
-  return matched ? total : null;
+  if (!matched) return null;
+  return value.trimStart().startsWith("-") ? -total : total;
 }
 
 /** Compare two nullable numbers; unparsable strings (null) sort below real values. */
