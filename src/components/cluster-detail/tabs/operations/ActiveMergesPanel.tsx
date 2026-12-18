@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { GitMerge } from "lucide-react";
 import { ChartInfo } from "@/components/ChartInfo";
 import { DataTable } from "@/components/ui/data-table";
+import { readableSizeSortingFn } from "@/lib/utils/readable-sort";
 import type { ActiveMergeItem } from "../../hooks/useOperationsData";
 import { ChartLoadingBar, useLoadingBarVisibilityState } from "@/components/cluster-detail/shared/charts/ChartLoadingBar";
 import { PanelLoader } from "@/components/ui/loading-spinner";
@@ -134,6 +135,7 @@ export function ActiveMergesPanel({ data, selectedNodes, loading, nodeNameResolv
     },
     {
       accessorKey: "bytes_read",
+      sortingFn: readableSizeSortingFn<ActiveMergeItem>(),
       header: "Read",
       size: 90,
       meta: { align: "right" as const },
@@ -143,6 +145,7 @@ export function ActiveMergesPanel({ data, selectedNodes, loading, nodeNameResolv
     },
     {
       accessorKey: "memory",
+      sortingFn: readableSizeSortingFn<ActiveMergeItem>(),
       header: "Memory",
       size: 90,
       meta: { align: "right" as const },
