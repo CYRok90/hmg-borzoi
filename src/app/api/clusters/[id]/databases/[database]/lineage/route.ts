@@ -41,11 +41,11 @@ function normalizeDdlRef(
   rawTable: string,
   currentDb: string,
 ): { database: string; table: string } {
+  // rawTable is a single identifier (a regex capture, the requested table or a
+  // Distributed argument), so a space belongs to the name and is not an alias.
   const cleanedTable = rawTable
     .replace(/[`"'()[\]]/g, "")
     .replace(/[;,]/g, "")
-    .replace(/\s+AS\s+\w+$/i, "")
-    .replace(/\s+\w+$/i, "")
     .trim();
 
   if (!cleanedTable) {
