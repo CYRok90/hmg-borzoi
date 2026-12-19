@@ -20,7 +20,7 @@ export const QUERY_TEMPLATES: QueryTemplate[] = [
     description: 'System Memory Usage monitoring (GB)',
     category: 'system',
     query: `SELECT value / 1024 / 1024 / 1024 as memory_gb 
-FROM system.asynchronous_metrics 
+FROM system.metrics 
 WHERE metric = 'MemoryTracking'`,
     suggestedColumn: 'memory_gb',
     suggestedOperator: '>',
@@ -84,7 +84,7 @@ WHERE event_date >= toDate(now() - INTERVAL {{timeRange}} MINUTE)
 FROM ${systemTableExpr('query_log')} 
 WHERE event_date >= toDate(now() - INTERVAL {{timeRange}} MINUTE)
   AND event_time >= now() - INTERVAL {{timeRange}} MINUTE 
-  AND type = 'ExceptionWhileProcessing'`,
+  AND type IN ('ExceptionBeforeStart', 'ExceptionWhileProcessing')`,
     suggestedColumn: 'failed_count',
     suggestedOperator: '>',
     suggestedValue: 0,
@@ -111,8 +111,7 @@ WHERE last_error_time >= now() - INTERVAL {{timeRange}} MINUTE`,
     description: 'Monitor replication queue size',
     category: 'system',
     query: `SELECT max(queue_size) as max_queue_size 
-FROM system.replicas 
-WHERE is_leader = 0`,
+FROM system.replicas`,
     suggestedColumn: 'max_queue_size',
     suggestedOperator: '>',
     suggestedValue: 100,
