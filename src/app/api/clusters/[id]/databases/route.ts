@@ -23,23 +23,30 @@ export const GET = withClusterAccess(
         : `(SELECT cluster FROM system.clusters WHERE is_local = 1 LIMIT 1)`;
 
       // Always query databases from all nodes via clusterAllReplicas
-      // Includes tables created on only some nodes without omission
+      // Includes tables created on only some nodes without omission.
+      // Databases come from system.databases so those without tables are listed too.
       const query = `
         SELECT
-          database AS name,
-          engine,
-          tables,
-          formatReadableSize(total_bytes) AS total_size,
-          total_bytes
+          d.name                            AS name,
+          d.engine                          AS engine,
+          t.tables                          AS tables,
+          formatReadableSize(t.total_bytes) AS total_size,
+          t.total_bytes                     AS total_bytes
         FROM (
           SELECT
+            name,
+            any(engine) AS engine
+          FROM clusterAllReplicas(${clusterExpr}, system.databases)
+          GROUP BY name
+        ) AS d
+        LEFT JOIN (
+          SELECT
             database,
-            any(engine)           AS engine,
             countDistinct(name)   AS tables,
             sum(total_bytes)      AS total_bytes
           FROM clusterAllReplicas(${clusterExpr}, system.tables)
           GROUP BY database
-        )
+        ) AS t ON t.database = d.name
         ORDER BY total_bytes DESC
       `;
 
