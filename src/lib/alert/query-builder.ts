@@ -1,6 +1,12 @@
 import { quoteIdentifier } from "@/lib/clickhouse/utils";
 import { isAlertThresholdOperator } from './thresholds';
 
+// Aggregate calls, including combinators such as -If, -Array and -OrNull. A threshold on
+// their result cannot be moved into WHERE. Matching a non-aggregate (for example minus())
+// only makes the query wrapped, which filters the same result rows.
+const AGGREGATE_CALL_PATTERN =
+  /\b(?:count|sum|avg|min|max|any|arg(?:Min|Max)|uniq|quantile|median|group|topK|stddev|var|covar|corr|entropy)\w*\s*\(/i;
+
 export interface FilterOptions {
   columnName?: string;
   thresholds?: Array<{
@@ -41,7 +47,7 @@ export function buildThresholdFilteredQuery(
     query: `SELECT * FROM (${queryTrimmed}) AS alert_result WHERE ${thresholdCondition}`,
     queryParams,
   });
-  const hasAggregateInSelect = /\b(sum|avg|count|min|max|any|groupArray)\s*\(/i.test(queryTrimmed);
+  const hasAggregateInSelect = AGGREGATE_CALL_PATTERN.test(queryTrimmed);
   if (hasAggregateInSelect || columnName.includes('(')) return wrap();
 
   // Bound the lookahead's backtracking even for long runs of whitespace.

@@ -57,6 +57,29 @@ ORDER BY host`;
     expect(result.queryParams).toEqual({ alertThresholdValue0: 1 });
   });
 
+  // A threshold on an aggregate result cannot go into WHERE: ClickHouse rejects it with
+  // "Aggregate function ... is found in WHERE" (code 184), so the scheduled check fails
+  // while the rule's Test button, which runs the query unfiltered, still passes.
+  it.each([
+    ['countIf', "SELECT countIf(type != 'QueryFinish') AS failed FROM system.query_log WHERE event_time > now() - INTERVAL 1 HOUR", 'failed'],
+    ['sumIf', "SELECT sumIf(read_bytes, type = 'QueryFinish') AS read_bytes FROM system.query_log WHERE event_time > now() - INTERVAL 1 HOUR", 'read_bytes'],
+    ['uniq', 'SELECT uniq(user) AS users FROM system.query_log WHERE event_time > now() - INTERVAL 1 HOUR', 'users'],
+    ['uniqExact', 'SELECT uniqExact(query_id) AS queries FROM system.query_log WHERE event_time > now() - INTERVAL 1 HOUR', 'queries'],
+    ['quantile', 'SELECT quantile(0.99)(query_duration_ms) AS p99_ms FROM system.query_log WHERE event_time > now() - INTERVAL 1 HOUR', 'p99_ms'],
+    ['median', 'SELECT median(query_duration_ms) AS median_ms FROM system.query_log WHERE event_time > now() - INTERVAL 1 HOUR', 'median_ms'],
+    ['argMax', 'SELECT argMax(absolute_delay, absolute_delay) AS worst_delay FROM system.replicas WHERE is_readonly = 0', 'worst_delay'],
+    ['avgIf without WHERE', 'SELECT avgIf(absolute_delay, absolute_delay > 0) AS avg_delay FROM system.replicas', 'avg_delay'],
+  ])('filters a %s result outside the aggregation', (_name, query, columnName) => {
+    const result = buildThresholdFilteredQuery(query, {
+      columnName,
+      thresholds: [{ operator: '>', value: 0 }],
+    });
+
+    expect(result.query).toBe(
+      `SELECT * FROM (${query}) AS alert_result WHERE \`${columnName}\` > {alertThresholdValue0:Int64}`
+    );
+  });
+
   it('keeps integer thresholds exact and binds fractional thresholds as floats', () => {
     const result = buildThresholdFilteredQuery('SELECT amount FROM payment_totals', {
       columnName: 'amount',

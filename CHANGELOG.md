@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 - Restore cluster health scoring when the registered name identifies the ClickHouse cluster or an idle CPU sample exceeds 100%.
 - Sort size and duration columns (Active Merges, Distribution Queue, Replication Queue, DDL Queue, Failed Queries) by their actual value instead of the leading number, so `1000.00 MiB` no longer ranks above `4.00 GiB`.
+- Evaluate alert rules whose threshold column is an aggregate such as `countIf`, `uniq` or `quantile`. The scheduled check put the threshold into `WHERE`, which ClickHouse rejects, so these rules failed on every run although the Test button passed.
 
 ## [1.0.0] - 2026-10-28
 
