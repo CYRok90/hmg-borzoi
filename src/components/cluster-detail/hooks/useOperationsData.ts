@@ -52,6 +52,8 @@ export interface DistributionQueueItem {
   pending_files?: number;
   broken_files?: number;
   bytes?: string;
+  /** Raw `sum(data_compressed_bytes)`; used as the sort key because `bytes` is rounded. */
+  bytes_raw?: number | string;
   oldest_age?: string;
   shard_num?: number;
   replica_num?: number;
@@ -93,7 +95,11 @@ export interface ActiveMergeItem {
   num_parts?: number;
   is_mutation?: number;
   memory?: string;
+  /** Raw `memory_usage` in bytes; used as the sort key because `memory` is rounded. */
+  memory_raw?: number | string;
   bytes_read?: string;
+  /** Raw `bytes_read_uncompressed` in bytes; used as the sort key because `bytes_read` is rounded. */
+  bytes_read_raw?: number | string;
   rows_per_sec?: number;
   result_part_name?: string;
 }

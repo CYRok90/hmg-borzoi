@@ -6,7 +6,6 @@ import {
   parseReadableDuration,
   parseReadableSize,
   readableDurationSortingFn,
-  readableSizeSortingFn,
 } from "./readable-sort";
 
 vi.mock("@/components/ui/pagination-bar", () => ({
@@ -56,11 +55,6 @@ describe("parseReadableDuration", () => {
   });
 });
 
-interface SizeRow {
-  name: string;
-  memory?: string;
-}
-
 interface AgeRow {
   name: string;
   age?: string;
@@ -74,37 +68,6 @@ function renderedOrder(): string[] {
 }
 
 describe("DataTable with readable sorting functions", () => {
-  const sizeColumns: ColumnDef<SizeRow>[] = [
-    { accessorKey: "name", header: "Name" },
-    { accessorKey: "memory", header: "Memory", sortingFn: readableSizeSortingFn<SizeRow>() },
-  ];
-
-  const sizeData: SizeRow[] = [
-    { name: "a", memory: "1000.00 MiB" },
-    { name: "b", memory: "4.00 GiB" },
-    { name: "c", memory: "512.00 KiB" },
-    { name: "d", memory: "10.00 GiB" },
-  ];
-
-  it("sorts memory by actual size, not by the leading number (descending)", () => {
-    render(<DataTable columns={sizeColumns} data={sizeData} disableVirtualization />);
-
-    const header = screen.getByText("Memory");
-    fireEvent.click(header); // asc
-    fireEvent.click(header); // desc
-
-    const order = renderedOrder();
-    expect(order.map((text) => text[0])).toEqual(["d", "b", "a", "c"]);
-  });
-
-  it("sorts memory ascending by actual size", () => {
-    render(<DataTable columns={sizeColumns} data={sizeData} disableVirtualization />);
-
-    fireEvent.click(screen.getByText("Memory"));
-
-    expect(renderedOrder().map((text) => text[0])).toEqual(["c", "a", "b", "d"]);
-  });
-
   it("sorts durations by elapsed time instead of the leading number", () => {
     const ageColumns: ColumnDef<AgeRow>[] = [
       { accessorKey: "name", header: "Name" },

@@ -906,7 +906,9 @@ export const SnapshotQueries = {
       num_parts,
       is_mutation,
       formatReadableSize(memory_usage) AS memory,
+      memory_usage AS memory_raw,
       formatReadableSize(bytes_read_uncompressed) AS bytes_read,
+      bytes_read_uncompressed AS bytes_read_raw,
       round(rows_written / nullIf(elapsed, 0), 0) AS rows_per_sec,
       result_part_name
     FROM clusterAllReplicas(
@@ -995,6 +997,7 @@ export const SnapshotQueries = {
     sum(data_files) AS pending_files,
     sum(broken_data_files) AS broken_files,
     formatReadableSize(sum(data_compressed_bytes)) AS bytes,
+    sum(data_compressed_bytes) AS bytes_raw,
     formatReadableTimeDelta(now() - minIf(last_exception_time, last_exception_time > toDateTime('1970-01-02 00:00:00')))
       AS oldest_age
   FROM clusterAllReplicas(
@@ -1021,6 +1024,7 @@ export const SnapshotQueries = {
     sum(data_files) AS pending_files,
     sum(broken_data_files) AS broken_files,
     formatReadableSize(sum(data_compressed_bytes)) AS bytes,
+    sum(data_compressed_bytes) AS bytes_raw,
     formatReadableTimeDelta(now() - minIf(last_exception_time, last_exception_time > toDateTime('1970-01-02 00:00:00')))
       AS oldest_age
   FROM clusterAllReplicas(

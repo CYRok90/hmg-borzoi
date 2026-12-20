@@ -91,11 +91,6 @@ function createSortingFn<TData>(
     compareNullable(parse(rowA.getValue(columnId)), parse(rowB.getValue(columnId)));
 }
 
-/** `sortingFn` for columns holding `formatReadableSize()` output. */
-export function readableSizeSortingFn<TData>(): SortingFn<TData> {
-  return createSortingFn<TData>(parseReadableSize);
-}
-
 /** `sortingFn` for columns holding `formatReadableTimeDelta()` output. */
 export function readableDurationSortingFn<TData>(): SortingFn<TData> {
   return createSortingFn<TData>(parseReadableDuration);

@@ -1,6 +1,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { ActiveMergesPanel } from "./operations/ActiveMergesPanel";
 import { DDLQueuePanel } from "./operations/DDLQueuePanel";
+import { DistributionQueuePanel } from "./operations/DistributionQueuePanel";
 import { FailedQueriesTable } from "./queries/FailedQueriesTable";
 
 // Render every row in jsdom while keeping the real DataTable sorting behavior.
@@ -60,5 +62,50 @@ describe("cluster table sort keys", () => {
     expect(screen.getAllByRole("row")[1]).toHaveTextContent("newer");
     fireEvent.click(header);
     expect(screen.getAllByRole("row")[1]).toHaveTextContent("older");
+  });
+
+  it("sorts active merges by raw bytes even when the displayed sizes are identical", () => {
+    const merge = { database: "db", elapsed_sec: 1, progress_pct: 50, num_parts: 2, is_mutation: 0, rows_per_sec: 1 };
+    const tib = 1024 ** 4;
+    render(
+      <ActiveMergesPanel
+        data={[
+          { ...merge, table: "smaller", memory: "1.00 TiB", memory_raw: String(tib), bytes_read: "2.00 TiB", bytes_read_raw: String(2 * tib) },
+          { ...merge, table: "larger", memory: "1.00 TiB", memory_raw: String(tib + 5 * 1024 ** 3), bytes_read: "2.00 TiB", bytes_read_raw: String(2 * tib + 5 * 1024 ** 3) },
+        ]}
+        selectedNodes={[]}
+        loading={false}
+      />,
+    );
+
+    for (const label of ["Memory", "Read"]) {
+      const header = screen.getByText(label);
+      fireEvent.click(header);
+      expect(screen.getAllByRole("row")[1]).toHaveTextContent("smaller");
+      fireEvent.click(header);
+      expect(screen.getAllByRole("row")[1]).toHaveTextContent("larger");
+      fireEvent.click(header); // clear sorting before the next column
+    }
+  });
+
+  it("sorts distribution queue bytes by raw bytes even when the displayed sizes are identical", () => {
+    const tib = 1024 ** 4;
+    const item = { database: "db", pending_files: 1, broken_files: 0, bytes: "1.00 TiB", oldest_age: "1 second" };
+    render(
+      <DistributionQueuePanel
+        data={[
+          { ...item, table: "smaller", bytes_raw: String(tib) },
+          { ...item, table: "larger", bytes_raw: String(tib + 5 * 1024 ** 3) },
+        ]}
+        selectedNodes={[]}
+        loading={false}
+      />,
+    );
+
+    const header = screen.getByText("Bytes");
+    fireEvent.click(header);
+    expect(screen.getAllByRole("row")[1]).toHaveTextContent("smaller");
+    fireEvent.click(header);
+    expect(screen.getAllByRole("row")[1]).toHaveTextContent("larger");
   });
 });

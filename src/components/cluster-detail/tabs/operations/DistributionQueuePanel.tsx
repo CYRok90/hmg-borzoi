@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { ChartInfo } from "@/components/ChartInfo";
 import { DataTable } from "@/components/ui/data-table";
-import { readableDurationSortingFn, readableSizeSortingFn } from "@/lib/utils/readable-sort";
+import { parseReadableSize, readableDurationSortingFn } from "@/lib/utils/readable-sort";
 import type { DistributionQueueItem } from "../../hooks/useOperationsData";
 import { ChartLoadingBar, useLoadingBarVisibilityState } from "@/components/cluster-detail/shared/charts/ChartLoadingBar";
 import { PanelLoader } from "@/components/ui/loading-spinner";
@@ -99,8 +99,11 @@ export function DistributionQueuePanel({ data, selectedNodes, loading, nodeNameR
       ),
     },
     {
-      accessorKey: "bytes",
-      sortingFn: readableSizeSortingFn<DistributionQueueItem>(),
+      id: "bytes",
+      accessorFn: (row) => row.bytes_raw != null
+        ? Number(row.bytes_raw)
+        : parseReadableSize(row.bytes) ?? undefined,
+      sortDescFirst: false,
       header: "Bytes",
       size: 90,
       meta: { align: "right" as const },
@@ -142,6 +145,7 @@ export function DistributionQueuePanel({ data, selectedNodes, loading, nodeNameR
   sum(data_files) AS pending_files,
   sum(broken_data_files) AS broken_files,
   formatReadableSize(sum(data_compressed_bytes)) AS bytes,
+  sum(data_compressed_bytes) AS bytes_raw,
   formatReadableTimeDelta(now() - minIf(last_exception_time, last_exception_time > toDateTime('1970-01-02 00:00:00')))
     AS oldest_age
 FROM clusterAllReplicas(
