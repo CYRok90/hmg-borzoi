@@ -208,7 +208,9 @@ export function FailedQueriesTable({ failedQueries, loadingFailed, timezone, sel
       },
     },
     {
-      accessorKey: "readable_memory_usage",
+      id: "memory_usage",
+      accessorFn: (row) => Number(row.memory_usage),
+      sortDescFirst: false,
       header: "Memory",
       size: 80,
       meta: { align: "right" as const },

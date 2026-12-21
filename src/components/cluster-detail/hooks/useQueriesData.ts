@@ -36,6 +36,7 @@ export interface FailedQuery {
   user: string;
   query: string;
   exception: string;
+  memory_usage: number | string;
   readable_memory_usage: string;
   query_duration_ms: number;
 }

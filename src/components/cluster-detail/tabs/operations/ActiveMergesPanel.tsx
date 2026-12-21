@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { GitMerge } from "lucide-react";
 import { ChartInfo } from "@/components/ChartInfo";
 import { DataTable } from "@/components/ui/data-table";
+import { parseReadableSize } from "@/lib/utils/readable-sort";
 import type { ActiveMergeItem } from "../../hooks/useOperationsData";
 import { ChartLoadingBar, useLoadingBarVisibilityState } from "@/components/cluster-detail/shared/charts/ChartLoadingBar";
 import { PanelLoader } from "@/components/ui/loading-spinner";
@@ -133,7 +134,11 @@ export function ActiveMergesPanel({ data, selectedNodes, loading, nodeNameResolv
       ),
     },
     {
-      accessorKey: "bytes_read",
+      id: "bytes_read",
+      accessorFn: (row) => row.bytes_read_raw != null
+        ? Number(row.bytes_read_raw)
+        : parseReadableSize(row.bytes_read) ?? undefined,
+      sortDescFirst: false,
       header: "Read",
       size: 90,
       meta: { align: "right" as const },
@@ -142,7 +147,11 @@ export function ActiveMergesPanel({ data, selectedNodes, loading, nodeNameResolv
       ),
     },
     {
-      accessorKey: "memory",
+      id: "memory",
+      accessorFn: (row) => row.memory_raw != null
+        ? Number(row.memory_raw)
+        : parseReadableSize(row.memory) ?? undefined,
+      sortDescFirst: false,
       header: "Memory",
       size: 90,
       meta: { align: "right" as const },
@@ -179,7 +188,9 @@ export function ActiveMergesPanel({ data, selectedNodes, loading, nodeNameResolv
   num_parts,
   is_mutation,
   formatReadableSize(memory_usage)            AS memory,
+  memory_usage                                AS memory_raw,
   formatReadableSize(bytes_read_uncompressed) AS bytes_read,
+  bytes_read_uncompressed                     AS bytes_read_raw,
   round(rows_written / nullIf(elapsed, 0), 0) AS rows_per_sec,
   result_part_name
 FROM clusterAllReplicas(
