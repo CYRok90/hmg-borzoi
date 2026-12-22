@@ -145,7 +145,7 @@ export interface ClusterMetrics {
   successQueries?: number;           // number of successful queries (based on QueryFinish)
   memoryUsage: number;               // memory usage rate (%)
   cpuUsage: number;                 // CPU core usage (average)
-  cpuUsagePercent?: number;
+  cpuUsagePercent?: number | null;
   diskUsage: number;                 // disk in use (TB)
   diskTotal: number;                // total disk capacity (TB)
   diskUsagePercent?: number;         // disk usage rate (%)
@@ -487,7 +487,10 @@ async function getClusterMetrics(
     };
 
     const cpuUsage = getMetricValue('cpuUsage', 'cpu_cores');
-    const cpuUsagePercent = getMetricValue('cpuUsagePercent', 'cpu_usage_percent');
+    const rawCpuUsagePercent = metricsData.cpuUsagePercent?.[0]?.cpu_usage_percent;
+    const cpuUsagePercent = typeof rawCpuUsagePercent === 'string' && rawCpuUsagePercent.trim()
+      ? Number(rawCpuUsagePercent)
+      : rawCpuUsagePercent;
 
     const shouldInclude = (field: string) => !requestedFields || requestedFields.has(field);
     const metrics: Partial<ClusterMetrics> = {};
@@ -500,7 +503,11 @@ async function getClusterMetrics(
 
     if (shouldInclude('memoryUsage')) metrics.memoryUsage = getMetricValue('memoryUsage', 'usage_percent');
     if (shouldInclude('cpuUsage')) metrics.cpuUsage = cpuUsage;
-    if (shouldInclude('cpuUsagePercent')) metrics.cpuUsagePercent = cpuUsagePercent;
+    if (shouldInclude('cpuUsagePercent')) {
+      metrics.cpuUsagePercent = typeof cpuUsagePercent === 'number' && Number.isFinite(cpuUsagePercent)
+        ? cpuUsagePercent
+        : null;
+    }
     if (shouldInclude('diskUsage')) metrics.diskUsage = getMetricValue('diskUsage', 'used_tb');
     if (shouldInclude('diskTotal')) metrics.diskTotal = getMetricValue('diskUsage', 'total_tb');
     if (shouldInclude('diskUsagePercent')) metrics.diskUsagePercent = getMetricValue('diskUsage', 'usage_percent');

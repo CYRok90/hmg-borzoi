@@ -3,7 +3,10 @@ import {
   buildMonitoringQueryExclusion,
   buildSystemLogPrewhere,
   clusterSystemLogTableExpr,
+  CPU_IDLE_METRIC_FILTER,
+  CPU_IDLE_RATIO_SQL,
   escapeSqlString,
+  LIVE_ASYNC_METRICS_SQL,
 } from './helpers';
 
 const BROKEN_PART_CONDITION = `reason ILIKE '%broken%' OR reason ILIKE '%corrupt%' OR reason ILIKE '%checksum%'`;
@@ -56,6 +59,88 @@ const LAST_MINUTE_METRIC_LOG_BOUNDED_PREWHERE = buildSystemLogPrewhere({
   startTimeExpr: 'now() - INTERVAL 1 MINUTE',
   endTimeExpr: 'now()',
 });
+
+// The legacy analyzer requires the lookup inline in clusterAllReplicas.
+const ASYNC_METRICS_CLUSTER_SQL = '(SELECT cluster FROM system.clusters WHERE is_local = 1 LIMIT 1)';
+
+// clusterAllReplicas assigns one virtual shard number to each unique host and port.
+// Count configured endpoints independently because the distributed read can skip replicas.
+const ASYNC_METRICS_TOPOLOGY_SQL = `WITH (
+        SELECT uniqExact(host_name, port)
+        FROM system.clusters
+        WHERE cluster = ${ASYNC_METRICS_CLUSTER_SQL}
+      ) AS expected_endpoints`;
+
+const SNAPSHOT_CPU_USAGE_PERCENT_SQL = `if(
+        expected_endpoints > 0 AND count(cpu_idle_ratio) = expected_endpoints,
+        round(100 * (1 - avgOrNull(least(cpu_idle_ratio, 1))), 2),
+        NULL
+      )`;
+
+export const getAsyncMetricsOverviewSummary = () => `
+    ${ASYNC_METRICS_TOPOLOGY_SQL}
+    SELECT
+      round(sum(memory_used) / nullIf(sum(memory_total), 0) * 100, 2) AS usage_percent,
+      COALESCE(round(avg(free_disk_space_percent), 2), 0) AS free_disk_space_percent,
+      toFloat64(COALESCE(max(replication_lag_value), 0)) AS max_lag_seconds,
+      toUInt64(COALESCE(sum(replication_queue_value), 0)) AS replication_queue_count,
+      ${SNAPSHOT_CPU_USAGE_PERCENT_SQL} AS cpu_usage_percent
+    FROM (
+      SELECT
+        _shard_num AS endpoint,
+        maxIf(value, metric = 'MemoryResident') as memory_used,
+        maxIf(value, metric = 'OSMemoryTotal') as memory_total,
+        round(
+          100 - (
+            maxIf(value, metric = 'FilesystemMainPathUsedBytes') /
+            nullIf(maxIf(value, metric = 'FilesystemMainPathTotalBytes'), 0) * 100
+          ),
+          2
+        ) as free_disk_space_percent,
+        maxIf(value, metric = 'ReplicasMaxAbsoluteDelay') as replication_lag_value,
+        maxIf(value, metric = 'ReplicasSumQueueSize') as replication_queue_value,
+        ${CPU_IDLE_RATIO_SQL} AS cpu_idle_ratio
+      FROM clusterAllReplicas(
+        ${ASYNC_METRICS_CLUSTER_SQL},
+        view(${LIVE_ASYNC_METRICS_SQL})
+      )
+      WHERE metric IN (
+        'MemoryResident',
+        'OSMemoryTotal',
+        'FilesystemMainPathUsedBytes',
+        'FilesystemMainPathTotalBytes',
+        'ReplicasMaxAbsoluteDelay',
+        'ReplicasSumQueueSize'
+      )
+      OR ${CPU_IDLE_METRIC_FILTER}
+      GROUP BY endpoint
+    )
+    SETTINGS skip_unavailable_shards = 1
+`;
+
+const getAsyncMetricsOverviewMinimal = () => `
+    ${ASYNC_METRICS_TOPOLOGY_SQL}
+    SELECT
+      round(sum(memory_used) / nullIf(sum(memory_total), 0) * 100, 2) AS usage_percent,
+      toFloat64(COALESCE(max(replication_lag_value), 0)) AS max_lag_seconds,
+      ${SNAPSHOT_CPU_USAGE_PERCENT_SQL} AS cpu_usage_percent
+    FROM (
+      SELECT
+        _shard_num AS endpoint,
+        maxIf(value, metric = 'MemoryResident') as memory_used,
+        maxIf(value, metric = 'OSMemoryTotal') as memory_total,
+        maxIf(value, metric = 'ReplicasMaxAbsoluteDelay') as replication_lag_value,
+        ${CPU_IDLE_RATIO_SQL} AS cpu_idle_ratio
+      FROM clusterAllReplicas(
+        ${ASYNC_METRICS_CLUSTER_SQL},
+        view(${LIVE_ASYNC_METRICS_SQL})
+      )
+      WHERE metric IN ('MemoryResident', 'OSMemoryTotal', 'ReplicasMaxAbsoluteDelay')
+         OR ${CPU_IDLE_METRIC_FILTER}
+      GROUP BY endpoint
+    )
+    SETTINGS skip_unavailable_shards = 1
+`;
 
 /**
  * Real-time snapshot queries
@@ -153,68 +238,8 @@ export const SnapshotQueries = {
   )
   `,
 
-  getAsyncMetricsOverviewSummary: () => `
-    SELECT
-      round(sum(memory_used) / nullIf(sum(memory_total), 0) * 100, 2) AS usage_percent,
-      COALESCE(round(avg(free_disk_space_percent), 2), 0) AS free_disk_space_percent,
-      toFloat64(COALESCE(max(replication_lag_value), 0)) AS max_lag_seconds,
-      toUInt64(COALESCE(sum(replication_queue_value), 0)) AS replication_queue_count,
-      COALESCE(round(100 - (avg(cpu_idle_ratio) * 100), 2), 0) AS cpu_usage_percent
-    FROM (
-      SELECT
-        hostname() as node,
-        maxIf(value, metric = 'MemoryResident') as memory_used,
-        maxIf(value, metric = 'OSMemoryTotal') as memory_total,
-        round(
-          100 - (
-            maxIf(value, metric = 'FilesystemMainPathUsedBytes') /
-            nullIf(maxIf(value, metric = 'FilesystemMainPathTotalBytes'), 0) * 100
-          ),
-          2
-        ) as free_disk_space_percent,
-        maxIf(value, metric = 'ReplicasMaxAbsoluteDelay') as replication_lag_value,
-        maxIf(value, metric = 'ReplicasSumQueueSize') as replication_queue_value,
-        avgIf(value, metric LIKE 'OSIdleTimeCPU%') as cpu_idle_ratio
-      FROM clusterAllReplicas(
-        (SELECT cluster FROM system.clusters WHERE is_local = 1 LIMIT 1),
-        system.asynchronous_metrics
-      )
-      WHERE metric IN (
-        'MemoryResident',
-        'OSMemoryTotal',
-        'FilesystemMainPathUsedBytes',
-        'FilesystemMainPathTotalBytes',
-        'ReplicasMaxAbsoluteDelay',
-        'ReplicasSumQueueSize'
-      )
-      OR metric LIKE 'OSIdleTimeCPU%'
-      GROUP BY node
-    )
-    SETTINGS skip_unavailable_shards = 1
-  `,
-
-  getAsyncMetricsOverviewMinimal: () => `
-    SELECT
-      round(sum(memory_used) / nullIf(sum(memory_total), 0) * 100, 2) AS usage_percent,
-      toFloat64(COALESCE(max(replication_lag_value), 0)) AS max_lag_seconds,
-      COALESCE(round(100 - (avg(cpu_idle_ratio) * 100), 2), 0) AS cpu_usage_percent
-    FROM (
-      SELECT
-        hostname() as node,
-        maxIf(value, metric = 'MemoryResident') as memory_used,
-        maxIf(value, metric = 'OSMemoryTotal') as memory_total,
-        maxIf(value, metric = 'ReplicasMaxAbsoluteDelay') as replication_lag_value,
-        avgIf(value, metric LIKE 'OSIdleTimeCPU%') as cpu_idle_ratio
-      FROM clusterAllReplicas(
-        (SELECT cluster FROM system.clusters WHERE is_local = 1 LIMIT 1),
-        system.asynchronous_metrics
-      )
-      WHERE metric IN ('MemoryResident', 'OSMemoryTotal', 'ReplicasMaxAbsoluteDelay')
-         OR metric LIKE 'OSIdleTimeCPU%'
-      GROUP BY node
-    )
-    SETTINGS skip_unavailable_shards = 1
-  `,
+  getAsyncMetricsOverviewSummary,
+  getAsyncMetricsOverviewMinimal,
 
   getMetricLogOverviewSummary: () => `
     SELECT

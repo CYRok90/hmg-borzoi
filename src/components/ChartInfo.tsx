@@ -67,7 +67,7 @@ export function ChartInfo({
 
     setFormatting(true);
     try {
-      const result = await formatSQLWithFallback(displayQuery);
+      const result = await formatSQLWithFallback(displayQuery, "clickhouse");
       setDisplayQuery(result);
       setFormatted(true);
       toast.success("SQL formatted.");

@@ -10,7 +10,7 @@ export interface ClusterMetricsData {
   qps: number;
   runningQueries: number;
   memoryUsage: number;
-  cpuUsagePercent?: number;
+  cpuUsagePercent?: number | null;
   diskUsage: number;
   diskTotal: number;
   replicationLag: number;
@@ -30,11 +30,13 @@ function MetricValue({ value, loading, className }: { value: React.ReactNode; lo
   return <span className={`whitespace-nowrap font-semibold ${className ?? ''}`}>{value ?? '—'}</span>;
 }
 
-function ProgressBar({ percent, colorClass, loading }: { percent: number; colorClass: string; loading: boolean }) {
+function ProgressBar({ percent, colorClass, loading }: { percent: number | null; colorClass: string; loading: boolean }) {
   if (loading) return <Skeleton className="h-1.5 w-full rounded-full" />;
   return (
     <div className="h-1.5 bg-gray-200 rounded-full overflow-hidden">
-      <div className={`h-full rounded-full ${colorClass}`} style={{ width: `${Math.min(percent, 100)}%` }} />
+      {percent !== null && (
+        <div className={`h-full rounded-full ${colorClass}`} style={{ width: `${Math.min(percent, 100)}%` }} />
+      )}
     </div>
   );
 }
@@ -45,8 +47,8 @@ export function ClusterCard({ cluster, metrics, refreshKey }: ClusterCardProps) 
   const data = !isLoading && !isError ? metrics : null;
   const numberFormatter = new Intl.NumberFormat('ko-KR');
 
-  const cpuPercent = data?.cpuUsagePercent ?? 0;
-  const cpuColor = cpuPercent >= 80 ? 'bg-red-500' : cpuPercent >= 60 ? 'bg-yellow-500' : 'bg-blue-500';
+  const cpuPercent = data?.cpuUsagePercent ?? null;
+  const cpuColor = cpuPercent === null || cpuPercent < 60 ? 'bg-blue-500' : cpuPercent < 80 ? 'bg-yellow-500' : 'bg-red-500';
   const diskPercent = data && data.diskTotal > 0 ? (data.diskUsage / data.diskTotal) * 100 : 0;
   const diskColor = diskPercent > 80 ? 'bg-red-500' : diskPercent > 60 ? 'bg-yellow-500' : 'bg-purple-500';
 
@@ -55,7 +57,7 @@ export function ClusterCard({ cluster, metrics, refreshKey }: ClusterCardProps) 
     qps: numberFormatter.format(data.qps),
     queries: data.runningQueries,
     lag: `${data.replicationLag.toFixed(1)}s`,
-    cpu: `${cpuPercent.toFixed(1)}%`,
+    cpu: cpuPercent === null ? null : `${cpuPercent.toFixed(1)}%`,
     memory: `${data.memoryUsage.toFixed(1)}%`,
     disk: `${data.diskUsage.toFixed(1)} / ${data.diskTotal.toFixed(1)} TB`,
   } : null;

@@ -150,6 +150,8 @@ describe('cluster health collection', () => {
 
     await expect(getClusterHealth('c1', 'u1')).resolves.toMatchObject({ status: 'healthy', score: 100 });
     expect(query).toHaveBeenCalledTimes(4);
+    expect(query.mock.calls[1][0].query).toContain("COLUMNS('^key_values$')");
+    expect(query.mock.calls[1][0].query).toContain("metric = 'OSIdleTimeNormalized' AND isFinite(value) AND value >= 0");
     expect(query.mock.calls.every(([call]) =>
       !call.query.includes('SETTINGS') && !call.query.includes('clusterAllReplicas') &&
       call.abort_signal instanceof AbortSignal)).toBe(true);

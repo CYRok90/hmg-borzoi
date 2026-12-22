@@ -1,3 +1,5 @@
+import { CPU_IDLE_METRIC_FILTER, CPU_IDLE_RATIO_SQL, LIVE_ASYNC_METRICS_SQL } from './helpers';
+
 export const healthConnectionSettings = 'connect_timeout_with_failover_ms = 500, connections_with_failover_max_tries = 1, receive_timeout = 3, max_execution_time = 5';
 
 export type ClusterHealthQuery = { sql: string; profileSql?: string };
@@ -28,11 +30,11 @@ function forHealthEndpoints(distributed: boolean, query: string): ClusterHealthQ
 export function healthResourcesQuery(distributed: boolean) {
   return forHealthEndpoints(distributed, `
     SELECT hostName() AS host,
-      avgOrNullIf(value, startsWith(metric, 'OSIdleTimeCPU')) AS idle,
+      ${CPU_IDLE_RATIO_SQL} AS idle,
       maxOrNullIf(value, metric = 'MemoryResident') AS resident,
       maxOrNullIf(value, metric = 'OSMemoryTotal') AS total
-    FROM system.asynchronous_metrics
-    WHERE startsWith(metric, 'OSIdleTimeCPU') OR metric IN ('MemoryResident', 'OSMemoryTotal')
+    FROM (${LIVE_ASYNC_METRICS_SQL})
+    WHERE ${CPU_IDLE_METRIC_FILTER} OR metric IN ('MemoryResident', 'OSMemoryTotal')
   `);
 }
 

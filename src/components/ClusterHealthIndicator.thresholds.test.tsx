@@ -34,4 +34,32 @@ describe("ClusterHealthIndicator threshold display", () => {
     expect(screen.getByText(score)).toBeVisible();
     expect(screen.getByText(formatted + "%", { exact: true })).toBeVisible();
   });
+
+  it.each([
+    { cpu: { state: "observed", value: 0 } as const, grade: "Healthy" },
+    { cpu: { state: "unavailable", issue: "missing" } as const, grade: "Assessment pending" },
+  ])("shows $grade for a CPU measurement with state $cpu.state", async ({ cpu, grade }) => {
+    const observedAt = Date.now();
+    const health = evaluateClusterHealth({
+      observedAt,
+      unavailableShards: [],
+      metrics: {
+        disk: { state: "observed", value: 20 },
+        replicationLag: { state: "not-applicable" },
+        cpu,
+        memory: { state: "observed", value: 20 },
+      },
+    }, observedAt);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ ...health, validForMs: 60_000 })));
+
+    render(<ClusterHealthIndicator clusterId="cluster-1" />);
+
+    expect(await screen.findByText(grade)).toBeVisible();
+    if (cpu.state === "observed") {
+      expect(screen.getByText("100/100")).toBeVisible();
+      expect(screen.getByText("0%", { exact: true })).toBeVisible();
+    } else {
+      expect(screen.getByText("CPU usage · A required measurement is unavailable")).toBeVisible();
+    }
+  });
 });

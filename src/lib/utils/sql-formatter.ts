@@ -68,19 +68,22 @@ export function formatSQL(sql: string): string {
   return formatted.trim();
 }
 
-export async function formatSQLWithFallback(sql: string): Promise<string> {
+export async function formatSQLWithFallback(
+  sql: string,
+  language: "sql" | "clickhouse" = "sql",
+): Promise<string> {
   if (!sql) return "";
 
   try {
     const { format } = await import("sql-formatter");
     return format(sql, {
-      language: "sql",
+      language,
       tabWidth: 2,
-      keywordCase: "upper",
+      keywordCase: language === "clickhouse" ? "preserve" : "upper",
       linesBetweenQueries: 1,
     });
   } catch (_error) {
-    return formatSQL(sql);
+    return language === "clickhouse" ? sql : formatSQL(sql);
   }
 }
 

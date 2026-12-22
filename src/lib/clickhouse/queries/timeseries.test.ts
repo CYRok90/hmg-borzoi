@@ -9,14 +9,39 @@ const window = {
 
 describe('buildTimeseriesQuery system log filters', () => {
   it('uses PREWHERE for metric_log metrics', () => {
-    const query = buildTimeseriesQuery('cpu', window).query;
+    const query = buildTimeseriesQuery('currentQueryMemory', window).query;
 
-    expect(query).toContain('host_cpu AS (');
-    expect(query).toContain("countIf(metric LIKE 'CPUFrequencyMHz_%') AS logical_cpu_cores_est");
-    expect(query).toContain('as cpu_usage_percent');
+    expect(query).toContain('as current_memory_bytes');
     expect(query).toContain("PREWHERE event_date >= toDate('2026-06-01')");
     expect(query).toContain("event_time < toDateTime('2026-06-01T01:00:00', 'UTC')");
     expect(query).not.toMatch(/\n\s*WHERE event_date\b/);
+  });
+
+  it('uses per-node host idle samples for the CPU history', () => {
+    const { query, table } = buildTimeseriesQuery('cpu', window);
+
+    expect(table).toBe('async_metric_log');
+    expect(query).toContain("coalesce(\n  avgOrNullIf(value, startsWith(metric, 'OSIdleTimeCPU') AND isFinite(value) AND value >= 0),");
+    expect(query).toContain("avgOrNullIf(value, metric = 'OSIdleTimeNormalized' AND isFinite(value) AND value >= 0)");
+    expect(query).toContain("COLUMNS('^metric$') APPLY (metric -> (startsWith(metric, 'OSIdleTimeCPU') OR metric = 'OSIdleTimeNormalized'))");
+    expect(query).toContain('GROUP BY event_time, hostname');
+    expect(query).toContain('HAVING idle_ratio IS NOT NULL');
+    expect(query).toContain('round(100 * (1 - avg(least(idle_ratio, 1))), 2) as cpu_usage_percent');
+    expect(query).toContain('GROUP BY time, hostname');
+  });
+
+  it('keeps the CPU log query valid on replicas with and without the log', () => {
+    const { query } = buildTimeseriesQuery('cpu', window);
+
+    expect(query).toMatch(/FROM clusterAllReplicas\([\s\S]*?view\(/);
+    expect(query).toContain("merge('system', '^(asynchronous_metric_log(_[0-9]+)?|one)$')");
+    expect(query).toContain("_table != 'one'");
+    expect(query).toContain("COLUMNS('^event_time$'), toDateTime(0)), 1) AS DateTime) AS event_time");
+    expect(query).toContain("COLUMNS('^hostname$'), ''), 1) AS String) AS hostname");
+    expect(query).toContain("COLUMNS('^metric$'), ''), 1) AS String) AS metric");
+    expect(query).toContain("COLUMNS('^value$'), 0.0), 1) AS Float64) AS value");
+    expect(query).toContain("COLUMNS('^event_date$') APPLY (day -> day >= toDate('2026-06-01') AND day <= toDate('2026-06-01'))");
+    expect(query).toContain("COLUMNS('^event_time$') APPLY (sample_time -> sample_time >= toDateTime('2026-06-01T00:00:00', 'UTC') AND sample_time < toDateTime('2026-06-01T01:00:00', 'UTC'))");
   });
 
   it('uses PREWHERE for async_metric_log metrics', () => {

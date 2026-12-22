@@ -2,6 +2,36 @@ import { escapeSqlString } from '../utils';
 
 export { escapeSqlString };
 
+const NORMALIZED_CPU_IDLE_METRIC = "metric = 'OSIdleTimeNormalized'";
+const PER_CORE_CPU_IDLE_METRIC_NAME = 'OSIdleTimeCPU';
+const PER_CORE_CPU_IDLE_METRIC = `startsWith(metric, '${PER_CORE_CPU_IDLE_METRIC_NAME}')`;
+const VALID_CPU_IDLE_VALUE = 'isFinite(value) AND value >= 0';
+
+export const CPU_IDLE_METRIC_FILTER = `(${PER_CORE_CPU_IDLE_METRIC} OR ${NORMALIZED_CPU_IDLE_METRIC})`;
+
+export const CPU_IDLE_RATIO_SQL = `coalesce(
+  avgOrNullIf(value, ${PER_CORE_CPU_IDLE_METRIC} AND ${VALID_CPU_IDLE_VALUE}),
+  avgOrNullIf(value, ${NORMALIZED_CPU_IDLE_METRIC} AND ${VALID_CPU_IDLE_VALUE})
+)`;
+
+// ClickHouse 26.8 stores live per-core values in a map. On older servers COLUMNS
+// matches nothing, so the only tuple element is the empty fallback map.
+const ASYNC_METRIC_MAP_SQL =
+  "tupleElement(tuple(COLUMNS('^key_values$'), CAST(map(), 'Map(String, Float64)')), 1)";
+
+export const LIVE_ASYNC_METRICS_SQL = `
+  SELECT hostName() AS node, metric,
+    if(
+      metric = '${PER_CORE_CPU_IDLE_METRIC_NAME}',
+      coalesce(
+        arrayReduce('avgOrNull', arrayFilter(idle -> isFinite(idle) AND idle >= 0, mapValues(${ASYNC_METRIC_MAP_SQL}))),
+        metrics.value
+      ),
+      metrics.value
+    ) AS value
+  FROM system.asynchronous_metrics AS metrics
+`;
+
 const DEFAULT_CLUSTER_EXPR = '(SELECT cluster FROM system.clusters WHERE is_local = 1 LIMIT 1)';
 
 const MONITORING_QUERY_PATTERNS = [
