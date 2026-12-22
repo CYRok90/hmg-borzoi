@@ -22,7 +22,6 @@ const nextConfig = {
 
   // Experimental features for improved performance
   experimental: {
-    optimizeCss: true,
     optimizePackageImports: ['@radix-ui/react-icons', 'lucide-react', 'recharts'],
     cpus: 4,
   },
