@@ -120,7 +120,7 @@ const METRIC_LOG_COLUMN_BUILDERS: Record<string, MetricLogColumnsBuilder> = {
 
 function renderColumns(columns: SelectColumns): string {
   return Object.entries(columns)
-    .map(([name, expression]) => `${expression} as ${name}`)
+    .map(([name, expression]) => `${expression.trim()} as ${name}`)
     .join(',\n      ');
 }
 
@@ -468,7 +468,7 @@ function splitQueryLogRows(metric: string, rows: TimeseriesRow[]): TimeseriesRow
 function buildQueryLogBatch(metrics: readonly string[], window: TimeseriesWindow): TimeseriesBatchDefinition {
   const queryTypeColumns = Object.fromEntries(QUERY_TYPES.map((queryType) => [
     queryTypeColumn(queryType),
-    `countDistinctIf(query_id, type = 'QueryFinish' AND upper(query) LIKE '${queryType}%')`,
+    `uniqExactIf(query_id, type = 'QueryFinish' AND upper(query) LIKE '${queryType}%')`,
   ]));
   const columns: SelectColumns = Object.assign(
     { finished_rows: "countIf(type = 'QueryFinish')" },

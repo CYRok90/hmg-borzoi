@@ -14,7 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Changed
 
-- Reduce the ClickHouse load of cluster detail charts: charts that read `system.metric_log` or `system.query_log` share one query per table, the first load of a tab uses the timeseries cache, and a manual refresh updates it.
+- Reduce the ClickHouse load of cluster detail charts: charts that read `system.metric_log` or `system.query_log` share queries instead of running one each, the first load of a tab uses the timeseries cache, and a manual refresh updates it.
 
 ### Fixed
 

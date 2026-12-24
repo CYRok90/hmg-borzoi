@@ -139,6 +139,19 @@ describe("useChartMetricStates grouped requests", () => {
     expect(result.current.tcpConnections.error).toBe("No data from metric_log");
   });
 
+  it("shows a failed grouped request on each of its charts only", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => requestedMetrics(input) === "cpu"
+      ? new Response(JSON.stringify({ metrics: { cpu: [{ value: 1 }] } }))
+      : new Response(JSON.stringify({ error: "Failed to fetch timeseries metrics" }), { status: 500 })));
+
+    const { result } = renderHook(() => useChartMetricStates("cluster-a", groupedMetrics, "1h"));
+    await waitFor(() => expect(Object.values(result.current).every((state) => !state.loading)).toBe(true));
+
+    expect(result.current.httpConnections.error).toBe("Failed to fetch timeseries metrics");
+    expect(result.current.tcpConnections.error).toBe("Failed to fetch timeseries metrics");
+    expect(result.current.cpu).toMatchObject({ data: [{ value: 1 }], error: null });
+  });
+
   it("keeps a retried metric when the group response arrives later", async () => {
     let resolveGroup!: (response: Response) => void;
     vi.stubGlobal("fetch", vi.fn((input: string) => {

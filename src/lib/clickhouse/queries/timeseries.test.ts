@@ -108,6 +108,14 @@ describe('buildTimeseriesBatchQuery', () => {
     ]);
   });
 
+  it.each([
+    [['successQueries', 'queryType'], "WHERE type IN ('QueryFinish')\n"],
+    [['successQueries', 'failedQueries'], "WHERE type IN ('QueryFinish', 'ExceptionBeforeStart', 'ExceptionWhileProcessing')\n"],
+    [['queryDuration', 'queryMemoryUsage'], "WHERE type IN ('QueryFinish', 'ExceptionBeforeStart', 'ExceptionWhileProcessing')\n"],
+  ])('reads failed queries only when %j needs them', (metrics, filter) => {
+    expect(buildTimeseriesBatchQuery(metrics, window).query).toContain(filter);
+  });
+
   it('keeps the plain query for a single metric', () => {
     const batch = buildTimeseriesBatchQuery(['cpu'], window);
 

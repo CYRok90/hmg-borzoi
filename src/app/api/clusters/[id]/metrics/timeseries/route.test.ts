@@ -46,15 +46,31 @@ describe('timeseries route cache', () => {
     expect(mocks.execute).toHaveBeenCalledTimes(2);
   });
 
-  it('does not cache a response that contains a failed metric', async () => {
+  it('queries only the metrics that are not cached yet', async () => {
+    const columns = { http_connections: 1, tcp_connections: 2, parts_count: 3 };
+    mocks.execute.mockResolvedValue([{ time: 't', hostname: 'n1', ...columns }]);
+
+    await get({ metrics: 'httpConnections,tcpConnections' });
+    const body = await get({ metrics: 'httpConnections,partsCount' });
+
+    const lastQuery = String(mocks.execute.mock.calls.at(-1)?.[1]);
+    expect(mocks.execute).toHaveBeenCalledTimes(2);
+    expect(lastQuery).toContain('parts_count');
+    expect(lastQuery).not.toContain('http_connections');
+    expect(Object.keys(body.metrics).sort()).toEqual(['httpConnections', 'partsCount']);
+  });
+
+  it('retries only the failed metric on the next load', async () => {
     mocks.execute.mockImplementation(async (_cluster: string, query: string) =>
       query.includes('http_connections') ? connections(1) : null);
 
     await get({ metrics: 'httpConnections,cpu' });
-    const callsPerLoad = mocks.execute.mock.calls.length;
-    await get({ metrics: 'httpConnections,cpu' });
+    mocks.execute.mockClear();
+    const body = await get({ metrics: 'httpConnections,cpu' });
 
-    expect(mocks.execute).toHaveBeenCalledTimes(callsPerLoad * 2);
+    expect(mocks.execute).toHaveBeenCalledTimes(1);
+    expect(body.metrics.httpConnections).toEqual(connections(1));
+    expect(Object.keys(body.errors)).toEqual(['cpu']);
   });
 });
 
@@ -87,6 +103,24 @@ describe('timeseries route batching', () => {
 
     expect(body.metrics).toEqual({ httpConnections: connections(1) });
     expect(Object.keys(body.errors)).toEqual(['keeperExceptions']);
+  });
+
+  it('scans the log only a few times to isolate a missing column', async () => {
+    let scans = 0;
+    mocks.execute.mockImplementation(async (...args: unknown[]) => {
+      if (String(args[1]).includes('ZooKeeperSessionExpired')) return failWith('UNKNOWN_IDENTIFIER', args[4] as Context);
+      scans += 1;
+      return connections(1);
+    });
+
+    const metrics = [
+      'httpConnections', 'tcpConnections', 'interserverConnections', 'keeperSessions', 'keeperRequests', 'keeperExceptions',
+    ];
+    const body = await get({ metrics: metrics.join(',') });
+
+    expect(Object.keys(body.errors)).toEqual(['keeperExceptions']);
+    expect(Object.keys(body.metrics)).toHaveLength(5);
+    expect(scans).toBe(2);
   });
 
   it('does not repeat an expensive scan after other failures', async () => {
