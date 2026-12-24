@@ -48,13 +48,19 @@ export function shouldShowDate(
   return localDayKey(firstTs, timezone) !== localDayKey(lastTs, timezone);
 }
 
+function hasSubminuteBuckets(rows: { time: string }[]): boolean {
+  return rows.some(row => parseCHTimestamp(row.time) % 60_000 !== 0);
+}
+
 export function formatChartTimestamp(
   timestamp: number,
   timezone: string,
-  showDate: boolean
+  showDate: boolean,
+  showSeconds = false
 ): string {
+  const second = showSeconds ? '2-digit' : undefined;
   if (!showDate) {
-    return formatTimeWithTimezone(timestamp, timezone, { hour: '2-digit', minute: '2-digit' });
+    return formatTimeWithTimezone(timestamp, timezone, { hour: '2-digit', minute: '2-digit', second });
   }
   return new Date(timestamp).toLocaleString('en-US', {
     timeZone: timezone,
@@ -62,6 +68,7 @@ export function formatChartTimestamp(
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
+    second,
     hour12: false,
   }).replace(', ', ' ');
 }
@@ -95,17 +102,19 @@ export function convertTimeseriesForChart(
   const lastTs  = parseCHTimestamp(tsData[tsData.length - 1].time);
   const showDate = shouldShowDate(timeRange, firstTs, lastTs, timezone);
 
+  const showSeconds = hasSubminuteBuckets(tsData);
   const grouped: Record<string, ChartDataPoint> = {};
 
   tsData.forEach((row) => {
     const timestamp = parseCHTimestamp(row.time);
-    const timeStr   = formatChartTimestamp(timestamp, timezone, showDate);
-    if (!grouped[timeStr]) {
-      grouped[timeStr] = { time: timeStr, timestamp };
+    const timeKey   = String(timestamp);
+    const timeStr   = formatChartTimestamp(timestamp, timezone, showDate, showSeconds);
+    if (!grouped[timeKey]) {
+      grouped[timeKey] = { time: timeStr, timestamp };
     }
     const shortHostname = nodeNameResolver?.(row.hostname) || getNodeLabelFromHost(row.hostname);
     const val = (row as unknown as Record<string, unknown>)[valueKey];
-    grouped[timeStr][shortHostname] = typeof val === 'number' ? val : 0;
+    grouped[timeKey][shortHostname] = typeof val === 'number' ? val : 0;
   });
 
   return Object.values(grouped).sort((a, b) => a.timestamp - b.timestamp);
@@ -124,12 +133,13 @@ export function convertTabTimeseriesForChart(
   const lastTs   = parseCHTimestamp(tsData[tsData.length - 1].time as string);
   const showDate = shouldShowDate(timeRange, firstTs, lastTs, timezone);
 
+  const showSeconds = hasSubminuteBuckets(tsData);
   const grouped: Record<string, ChartDataPoint> = {};
 
   tsData.forEach((row) => {
     const timestamp = parseCHTimestamp(row.time as string);
     const timeKey   = String(timestamp);
-    const timeStr   = formatChartTimestamp(timestamp, timezone, showDate);
+    const timeStr   = formatChartTimestamp(timestamp, timezone, showDate, showSeconds);
 
     if (!grouped[timeKey]) {
       grouped[timeKey] = { time: timeStr, timestamp };
@@ -153,17 +163,19 @@ export function convertNetworkTimeseries(
   const lastTs   = parseCHTimestamp(networkData[networkData.length - 1].time);
   const showDate = shouldShowDate(timeRange, firstTs, lastTs, timezone);
 
+  const showSeconds = hasSubminuteBuckets(networkData);
   const grouped: Record<string, NetworkChartDataPoint> = {};
 
   networkData.forEach((row) => {
     const timestamp = parseCHTimestamp(row.time);
-    const timeStr   = formatChartTimestamp(timestamp, timezone, showDate);
-    if (!grouped[timeStr]) {
-      grouped[timeStr] = { time: timeStr, timestamp };
+    const timeKey   = String(timestamp);
+    const timeStr   = formatChartTimestamp(timestamp, timezone, showDate, showSeconds);
+    if (!grouped[timeKey]) {
+      grouped[timeKey] = { time: timeStr, timestamp };
     }
     const shortHostname = nodeNameResolver?.(row.hostname) || getNodeLabelFromHost(row.hostname);
-    grouped[timeStr][`${shortHostname}-receive`] = row.network_receive_bytes_per_sec || 0;
-    grouped[timeStr][`${shortHostname}-send`]    = row.network_send_bytes_per_sec || 0;
+    grouped[timeKey][`${shortHostname}-receive`] = row.network_receive_bytes_per_sec || 0;
+    grouped[timeKey][`${shortHostname}-send`]    = row.network_send_bytes_per_sec || 0;
   });
 
   return Object.values(grouped).sort((a, b) => a.timestamp - b.timestamp);
