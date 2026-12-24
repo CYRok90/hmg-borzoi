@@ -67,7 +67,7 @@ export function useChartMetricStates(
   const [states, setStates] = useState<Record<string, RawMetricState>>(
     buildInitialStates(requestedMetrics, enabled)
   );
-  const consumedRefreshNonceRef = useRef<number | null>(null);
+  const consumedRefreshNonceRef = useRef<number | null>(options?.refreshNonce ?? null);
   const requestIdRef = useRef(0);
   const metricControllersRef = useRef<Record<string, AbortController>>({});
 

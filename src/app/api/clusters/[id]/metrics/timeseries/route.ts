@@ -44,7 +44,7 @@ export const GET = withClusterAccess(
       const { id } = await params;
       const userId = user?.id;
       const searchParams = request.nextUrl.searchParams;
-      const skipCache = searchParams.has('refresh') || searchParams.get('cache') === 'skip';
+      const bypassCache = searchParams.has('refresh') || searchParams.get('cache') === 'skip';
       const metricsParam = searchParams.get('metrics') ?? '';
       const requestedMetrics = Array.from(new Set(metricsParam.split(',').map(m => m.trim()).filter(Boolean)));
 
@@ -78,9 +78,9 @@ export const GET = withClusterAccess(
 
       const cacheScopeClusterId = `${id}:user:${userId ?? 'anonymous'}`;
       const requestCacheKey = `${cacheScopeClusterId}:${resolvedRange.cacheKey}:${[...requestedMetrics].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).join(',')}`;
-      const pendingRequestKey = `${requestCacheKey}:refresh=${skipCache ? '1' : '0'}`;
+      const pendingRequestKey = `${requestCacheKey}:refresh=${bypassCache ? '1' : '0'}`;
 
-      if (!skipCache) {
+      if (!bypassCache) {
         const cachedData = timeseriesCache.get(cacheScopeClusterId, requestedMetrics, resolvedRange.cacheKey);
         if (cachedData) {
  logger.debug('[Timeseries API] HIT:', { clusterId: id, cacheKey: resolvedRange.cacheKey });
@@ -168,8 +168,9 @@ export const GET = withClusterAccess(
         ...(Object.keys(responsePayload.errors).length > 0 && { errors: responsePayload.errors }),
       };
 
+      // A refresh skips reading the cache but still updates it, so later requests never see older data.
       const successfulMetrics = requestedMetrics.filter(m => responsePayload.metrics[m] !== undefined);
-      if (!skipCache && successfulMetrics.length > 0) {
+      if (successfulMetrics.length === requestedMetrics.length) {
         timeseriesCache.set(cacheScopeClusterId, requestedMetrics, resolvedRange.cacheKey, responseData);
  logger.debug('[Timeseries API] :', { clusterId: id, success: successfulMetrics.length, errors: Object.keys(responsePayload.errors).length, cacheKey: resolvedRange.cacheKey });
       }
