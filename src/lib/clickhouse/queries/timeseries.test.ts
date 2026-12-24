@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildTimeseriesQuery } from './timeseries';
+import { buildTimeseriesBatchQuery, buildTimeseriesQuery } from './timeseries';
 
 const window = {
   startUtc: '2026-06-01T00:00:00',
@@ -66,5 +66,52 @@ describe('buildTimeseriesQuery system log filters', () => {
     expect(query).toContain("PREWHERE event_date >= toDate('2026-06-01')");
     expect(query).toContain('WHERE code = 210');
     expect(query).not.toMatch(/\n\s*WHERE event_date\b/);
+  });
+});
+
+describe('buildTimeseriesBatchQuery', () => {
+  const row = { time: '2026-06-01 00:00:00', hostname: 'n1' };
+
+  it('reads metric_log once and gives each metric only its own columns', () => {
+    const { query, split } = buildTimeseriesBatchQuery(['httpConnections', 'network'], window);
+
+    expect(query.match(/clusterAllReplicas/g)).toHaveLength(1);
+    expect(split([{
+      ...row, http_connections: 3, network_receive_bytes_per_sec: 10, network_send_bytes_per_sec: 20,
+    }])).toEqual({
+      httpConnections: [{ ...row, http_connections: 3 }],
+      network: [{ ...row, network_receive_bytes_per_sec: 10, network_send_bytes_per_sec: 20 }],
+    });
+  });
+
+  it('reads query_log once and omits buckets a metric would not return on its own', () => {
+    const { query, split } = buildTimeseriesBatchQuery(['successQueries', 'failedQueries', 'queryDuration'], window);
+    const onlyFailures = { ...row, success_queries: 0, failed_queries: 2, avg_duration_ms: null, finished_rows: 0 };
+
+    expect(query.match(/clusterAllReplicas/g)).toHaveLength(1);
+    expect(split([onlyFailures])).toEqual({
+      successQueries: [],
+      failedQueries: [{ ...row, failed_queries: 2 }],
+      queryDuration: [],
+    });
+  });
+
+  it('returns one row per query type that occurred', () => {
+    const { split } = buildTimeseriesBatchQuery(['queryType', 'successQueries'], window);
+
+    expect(split([{
+      ...row, success_queries: 6, finished_rows: 6,
+      type_alter: 0, type_create: 0, type_drop: 0, type_insert: 2, type_select: 4,
+    }]).queryType).toEqual([
+      { ...row, query_type: 'INSERT', count: 2 },
+      { ...row, query_type: 'SELECT', count: 4 },
+    ]);
+  });
+
+  it('keeps the plain query for a single metric', () => {
+    const batch = buildTimeseriesBatchQuery(['cpu'], window);
+
+    expect(batch.query).toBe(buildTimeseriesQuery('cpu', window).query);
+    expect(batch.split([row])).toEqual({ cpu: [row] });
   });
 });

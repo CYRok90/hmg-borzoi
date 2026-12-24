@@ -18,7 +18,17 @@ export type TimeseriesQueryDefinition = {
   label: string;
 };
 
-type MetricLogSelectBuilder = (window: TimeseriesWindow) => string;
+type TimeseriesRow = Record<string, unknown>;
+
+export type TimeseriesBatchDefinition = TimeseriesQueryDefinition & {
+  metrics: readonly string[];
+  /** Turns the combined rows into the rows each metric's own query would return. */
+  split: (rows: TimeseriesRow[]) => Record<string, TimeseriesRow[]>;
+};
+
+/** Result column name to aggregate expression. */
+type SelectColumns = Record<string, string>;
+type MetricLogColumnsBuilder = (window: TimeseriesWindow) => SelectColumns;
 
 function buildWindowBounds(window: TimeseriesWindow) {
   const startUtc = escapeSqlString(window.startUtc);
@@ -38,25 +48,28 @@ function buildWindowPrewhere(window: TimeseriesWindow): string {
   return buildSystemLogPrewhere(buildWindowBounds(window));
 }
 
-const METRIC_LOG_SELECT_BUILDERS: Record<string, MetricLogSelectBuilder> = {
-  httpConnections: () => 'max(ifNull(CurrentMetric_HTTPConnection, 0)) as http_connections',
-  tcpConnections: () => 'max(ifNull(CurrentMetric_TCPConnection, 0)) as tcp_connections',
-  interserverConnections: () => 'max(ifNull(CurrentMetric_InterserverConnection, 0)) as interserver_connections',
-  keeperSessions: () => 'max(ifNull(CurrentMetric_ZooKeeperSession, 0)) as keeper_sessions',
-  keeperRequests: (window) => `round(sum(ifNull(ProfileEvent_ZooKeeperTransactions, 0)) / (${window.intervalSeconds} / 60), 2) as keeper_requests_per_min`,
-  keeperExceptions: () => 'round(max(ifNull(CurrentMetric_ZooKeeperSessionExpired, 0)), 2) as keeper_exceptions',
-  network: (window) => `
-    round(sum(ProfileEvent_NetworkReceiveBytes) / ${window.intervalSeconds}, 2) as network_receive_bytes_per_sec,
-    round(sum(ProfileEvent_NetworkSendBytes) / ${window.intervalSeconds}, 2) as network_send_bytes_per_sec
-  `,
-  fileDescriptors: () => `
+const METRIC_LOG_COLUMN_BUILDERS: Record<string, MetricLogColumnsBuilder> = {
+  httpConnections: () => ({ http_connections: 'max(ifNull(CurrentMetric_HTTPConnection, 0))' }),
+  tcpConnections: () => ({ tcp_connections: 'max(ifNull(CurrentMetric_TCPConnection, 0))' }),
+  interserverConnections: () => ({ interserver_connections: 'max(ifNull(CurrentMetric_InterserverConnection, 0))' }),
+  keeperSessions: () => ({ keeper_sessions: 'max(ifNull(CurrentMetric_ZooKeeperSession, 0))' }),
+  keeperRequests: (window) => ({ keeper_requests_per_min: `round(sum(ifNull(ProfileEvent_ZooKeeperTransactions, 0)) / (${window.intervalSeconds} / 60), 2)` }),
+  keeperExceptions: () => ({ keeper_exceptions: 'round(max(ifNull(CurrentMetric_ZooKeeperSessionExpired, 0)), 2)' }),
+  network: (window) => ({
+    network_receive_bytes_per_sec: `round(sum(ProfileEvent_NetworkReceiveBytes) / ${window.intervalSeconds}, 2)`,
+    network_send_bytes_per_sec: `round(sum(ProfileEvent_NetworkSendBytes) / ${window.intervalSeconds}, 2)`,
+  }),
+  fileDescriptors: () => ({
+    file_descriptors: `
     round(
       avg(ifNull(CurrentMetric_OpenFileForRead, 0)) +
       avg(ifNull(CurrentMetric_OpenFileForWrite, 0)),
       2
-    ) as file_descriptors
-  `,
-  backgroundPool: () => `
+    )
+    `,
+  }),
+  backgroundPool: () => ({
+    background_tasks: `
     greatest(
       max(ifNull(CurrentMetric_BackgroundCommonPoolTask, 0)),
       0
@@ -64,56 +77,74 @@ const METRIC_LOG_SELECT_BUILDERS: Record<string, MetricLogSelectBuilder> = {
     + max(ifNull(CurrentMetric_BackgroundFetchesPoolTask, 0))
     + max(ifNull(CurrentMetric_BackgroundMovePoolTask, 0))
     + max(ifNull(CurrentMetric_BackgroundSchedulePoolTask, 0))
-    + max(ifNull(CurrentMetric_BackgroundDistributedSchedulePoolTask, 0)) as background_tasks
-  `,
-  readThroughput: (window) => `round(sum(ProfileEvent_SelectedBytes) / ${window.intervalSeconds}, 2) as read_bytes_per_sec`,
-  writeThroughput: (window) => `round(sum(ProfileEvent_InsertedBytes) / ${window.intervalSeconds}, 2) as write_bytes_per_sec`,
-  readRowCount: () => 'sum(ProfileEvent_SelectedRows) as rows_read',
-  writeRowCount: () => 'sum(ProfileEvent_InsertedRows) as rows_written',
-  queryQueue: () => 'round(avg(ifNull(CurrentMetric_Query, 0)), 2) as queue_length',
-  currentQueryMemory: () => 'round(max(ifNull(CurrentMetric_MemoryTracking, 0)), 2) as current_memory_bytes',
-  diskIO: (window) => `
+    + max(ifNull(CurrentMetric_BackgroundDistributedSchedulePoolTask, 0))
+    `,
+  }),
+  readThroughput: (window) => ({ read_bytes_per_sec: `round(sum(ProfileEvent_SelectedBytes) / ${window.intervalSeconds}, 2)` }),
+  writeThroughput: (window) => ({ write_bytes_per_sec: `round(sum(ProfileEvent_InsertedBytes) / ${window.intervalSeconds}, 2)` }),
+  readRowCount: () => ({ rows_read: 'sum(ProfileEvent_SelectedRows)' }),
+  writeRowCount: () => ({ rows_written: 'sum(ProfileEvent_InsertedRows)' }),
+  queryQueue: () => ({ queue_length: 'round(avg(ifNull(CurrentMetric_Query, 0)), 2)' }),
+  currentQueryMemory: () => ({ current_memory_bytes: 'round(max(ifNull(CurrentMetric_MemoryTracking, 0)), 2)' }),
+  diskIO: (window) => ({
+    disk_io_bytes_per_sec: `
     round(
       (sum(ProfileEvent_OSReadBytes) + sum(ProfileEvent_OSWriteBytes)) / ${window.intervalSeconds},
       2
-    ) as disk_io_bytes_per_sec
-  `,
-  activeMerges: () => 'max(CurrentMetric_Merge) as active_merges',
-  activeMutations: () => 'max(CurrentMetric_PartMutation) as active_mutations',
-  distributionQueue: () => 'max(CurrentMetric_DistributedFilesToInsert) as queue_files',
-  mergeBytes: (window) => `
+    )
+    `,
+  }),
+  activeMerges: () => ({ active_merges: 'max(CurrentMetric_Merge)' }),
+  activeMutations: () => ({ active_mutations: 'max(CurrentMetric_PartMutation)' }),
+  distributionQueue: () => ({ queue_files: 'max(CurrentMetric_DistributedFilesToInsert)' }),
+  mergeBytes: (window) => ({
+    merge_bytes_per_sec: `
     round(
       sum(ProfileEvent_MergedUncompressedBytes) / ${window.intervalSeconds},
       2
-    ) as merge_bytes_per_sec
-  `,
-  mutationBytes: (window) => `
+    )
+    `,
+  }),
+  mutationBytes: (window) => ({
+    mutation_bytes_per_sec: `
     round(
       sum(ProfileEvent_MutatedUncompressedBytes) / ${window.intervalSeconds},
       2
-    ) as mutation_bytes_per_sec
-  `,
-  partsCount: () => 'round(avg(ifNull(CurrentMetric_PartsActive, 0)), 2) as parts_count',
-  insertRateRows: (window) => `
-    round(sum(ifNull(ProfileEvent_InsertedRows, 0)) / ${window.intervalSeconds}, 2) as inserted_rows_per_sec
-  `,
-  mergeRateRows: (window) => `
-    round(sum(ifNull(ProfileEvent_MergedRows, 0)) / ${window.intervalSeconds}, 2) as merged_rows_per_sec
-  `,
+    )
+    `,
+  }),
+  partsCount: () => ({ parts_count: 'round(avg(ifNull(CurrentMetric_PartsActive, 0)), 2)' }),
+  insertRateRows: (window) => ({ inserted_rows_per_sec: `round(sum(ifNull(ProfileEvent_InsertedRows, 0)) / ${window.intervalSeconds}, 2)` }),
+  mergeRateRows: (window) => ({ merged_rows_per_sec: `round(sum(ifNull(ProfileEvent_MergedRows, 0)) / ${window.intervalSeconds}, 2)` }),
 };
 
-function buildMetricLogTimeseriesQuery(metric: string, window: TimeseriesWindow): string {
-  const selectColumn = METRIC_LOG_SELECT_BUILDERS[metric]?.(window);
+function renderColumns(columns: SelectColumns): string {
+  return Object.entries(columns)
+    .map(([name, expression]) => `${expression} as ${name}`)
+    .join(',\n      ');
+}
 
-  if (!selectColumn) {
+function pickColumns(row: TimeseriesRow, columns: SelectColumns): TimeseriesRow {
+  const picked = Object.keys(columns).map((name) => [name, row[name]]);
+  return { time: row.time, hostname: row.hostname, ...Object.fromEntries(picked) };
+}
+
+function getMetricLogColumns(metric: string, window: TimeseriesWindow): SelectColumns {
+  const buildColumns = METRIC_LOG_COLUMN_BUILDERS[metric];
+
+  if (!buildColumns) {
     throw new Error(`No valid metric found for metric_log: ${metric}`);
   }
 
+  return buildColumns(window);
+}
+
+function buildMetricLogTimeseriesQuery(columns: SelectColumns, window: TimeseriesWindow): string {
   return `
     SELECT
       toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND) as time,
       hostname,
-      ${selectColumn}
+      ${renderColumns(columns)}
     FROM ${clusterSystemLogTableExpr('metric_log')}
     ${buildWindowPrewhere(window)}
     GROUP BY time, hostname
@@ -279,6 +310,24 @@ function buildAsyncMetricLogTimeseriesQuery(metric: string, window: TimeseriesWi
   throw new Error(`No valid metric found for async_metric_log: ${metric}`);
 }
 
+const QUERY_LOG_COLUMNS: Record<string, SelectColumns> = {
+  successQueries: { success_queries: "countIf(type = 'QueryFinish')" },
+  failedQueries: { failed_queries: "countIf(type IN ('ExceptionBeforeStart', 'ExceptionWhileProcessing'))" },
+  queryMemoryUsage: { query_memory_bytes: 'round(maxIf(memory_usage, memory_usage > 0), 2)' },
+  queryDuration: { avg_duration_ms: "round(avgIf(query_duration_ms, type = 'QueryFinish'), 2)" },
+};
+
+const QUERY_TYPES = ['ALTER', 'CREATE', 'DROP', 'INSERT', 'SELECT'];
+const queryTypeColumn = (queryType: string) => `type_${queryType.toLowerCase()}`;
+
+const usesFailedQueries = (metric: string) => metric === 'failedQueries' || metric === 'queryMemoryUsage';
+
+function getQueryLogTypes(metrics: readonly string[]): string {
+  return metrics.some(usesFailedQueries)
+    ? "('QueryFinish', 'ExceptionBeforeStart', 'ExceptionWhileProcessing')"
+    : "('QueryFinish')";
+}
+
 function buildQueryLogTimeseriesQuery(metric: string, window: TimeseriesWindow): string {
   if (metric === 'queryType') {
     return `
@@ -312,32 +361,20 @@ function buildQueryLogTimeseriesQuery(metric: string, window: TimeseriesWindow):
     `;
   }
 
-  const selectByMetric: Record<string, string> = {
-    successQueries: "countIf(type = 'QueryFinish') as success_queries",
-    failedQueries: "countIf(type IN ('ExceptionBeforeStart', 'ExceptionWhileProcessing')) as failed_queries",
-    queryMemoryUsage: "round(maxIf(memory_usage, memory_usage > 0), 2) as query_memory_bytes",
-    queryDuration: "round(avgIf(query_duration_ms, type = 'QueryFinish'), 2) as avg_duration_ms",
-  };
+  const columns = QUERY_LOG_COLUMNS[metric];
 
-  const selectColumn = selectByMetric[metric];
-
-  if (!selectColumn) {
+  if (!columns) {
     throw new Error(`No valid metric found for query_log: ${metric}`);
   }
-
-  const allowedTypes =
-    metric === 'failedQueries' || metric === 'queryMemoryUsage'
-      ? "('QueryFinish', 'ExceptionBeforeStart', 'ExceptionWhileProcessing')"
-      : "('QueryFinish')";
 
   return `
     SELECT
       toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND) as time,
       hostname,
-      ${selectColumn}
+      ${renderColumns(columns)}
     FROM ${clusterSystemLogTableExpr('query_log')}
     ${buildWindowPrewhere(window)}
-    WHERE type IN ${allowedTypes}
+    WHERE type IN ${getQueryLogTypes([metric])}
       AND ${buildMonitoringQueryExclusion()}
     GROUP BY time, hostname
     ORDER BY time, hostname
@@ -372,7 +409,7 @@ export function buildTimeseriesQuery(metric: string, window: TimeseriesWindow): 
     case 'metric_log':
       return {
         table,
-        query: buildMetricLogTimeseriesQuery(metric, window),
+        query: buildMetricLogTimeseriesQuery(getMetricLogColumns(metric, window), window),
         label: `timeseries.metric_log:${metric}`,
       };
     case 'async_metric_log':
@@ -396,4 +433,84 @@ export function buildTimeseriesQuery(metric: string, window: TimeseriesWindow): 
     default:
       throw new Error(`Unsupported timeseries table: ${table}`);
   }
+}
+
+function buildMetricLogBatch(metrics: readonly string[], window: TimeseriesWindow): TimeseriesBatchDefinition {
+  const columnsByMetric = metrics.map((metric) => [metric, getMetricLogColumns(metric, window)] as const);
+  const allColumns = Object.assign({}, ...columnsByMetric.map(([, columns]) => columns)) as SelectColumns;
+
+  return {
+    table: 'metric_log',
+    metrics,
+    query: buildMetricLogTimeseriesQuery(allColumns, window),
+    label: `timeseries.metric_log:${metrics.join(',')}`,
+    split: (rows) => Object.fromEntries(
+      columnsByMetric.map(([metric, columns]) => [metric, rows.map((row) => pickColumns(row, columns))])
+    ),
+  };
+}
+
+function splitQueryLogRows(metric: string, rows: TimeseriesRow[]): TimeseriesRow[] {
+  // A metric's own query returns no row for a bucket without matching queries.
+  const ownRows = usesFailedQueries(metric) ? rows : rows.filter((row) => Number(row.finished_rows) > 0);
+
+  if (metric !== 'queryType') {
+    return ownRows.map((row) => pickColumns(row, QUERY_LOG_COLUMNS[metric]));
+  }
+
+  return ownRows.flatMap((row) => QUERY_TYPES
+    .map((queryType) => ({
+      time: row.time, hostname: row.hostname, query_type: queryType, count: row[queryTypeColumn(queryType)],
+    }))
+    .filter(({ count }) => Number(count) > 0));
+}
+
+function buildQueryLogBatch(metrics: readonly string[], window: TimeseriesWindow): TimeseriesBatchDefinition {
+  const queryTypeColumns = Object.fromEntries(QUERY_TYPES.map((queryType) => [
+    queryTypeColumn(queryType),
+    `countDistinctIf(query_id, type = 'QueryFinish' AND upper(query) LIKE '${queryType}%')`,
+  ]));
+  const columns: SelectColumns = Object.assign(
+    { finished_rows: "countIf(type = 'QueryFinish')" },
+    ...metrics.map((metric) => metric === 'queryType' ? queryTypeColumns : QUERY_LOG_COLUMNS[metric])
+  );
+
+  return {
+    table: 'query_log',
+    metrics,
+    query: `
+    SELECT
+      toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND) as time,
+      hostname,
+      ${renderColumns(columns)}
+    FROM ${clusterSystemLogTableExpr('query_log')}
+    ${buildWindowPrewhere(window)}
+    WHERE type IN ${getQueryLogTypes(metrics)}
+      AND ${buildMonitoringQueryExclusion()}
+    GROUP BY time, hostname
+    ORDER BY time, hostname
+    SETTINGS skip_unavailable_shards = 1
+  `,
+    label: `timeseries.query_log:${metrics.join(',')}`,
+    split: (rows) => Object.fromEntries(metrics.map((metric) => [metric, splitQueryLogRows(metric, rows)])),
+  };
+}
+
+/** Builds one query for metrics that belong to the same batch (see groupTimeseriesMetrics). */
+export function buildTimeseriesBatchQuery(
+  metrics: readonly string[],
+  window: TimeseriesWindow
+): TimeseriesBatchDefinition {
+  const [metric] = metrics;
+
+  if (metrics.length === 1) {
+    return { ...buildTimeseriesQuery(metric, window), metrics, split: (rows) => ({ [metric]: rows }) };
+  }
+
+  const tables = new Set(metrics.map(getTimeseriesMetricGroup));
+
+  if (tables.size === 1 && tables.has('metric_log')) return buildMetricLogBatch(metrics, window);
+  if (tables.size === 1 && tables.has('query_log')) return buildQueryLogBatch(metrics, window);
+
+  throw new Error(`Metrics cannot share one query: ${metrics.join(', ')}`);
 }

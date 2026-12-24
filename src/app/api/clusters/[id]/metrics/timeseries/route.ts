@@ -1,10 +1,10 @@
 import { logger } from "@/lib/utils/logger";
 import { NextResponse } from 'next/server';
 import { executeClickHouseQuery } from '@/lib/clickhouse/index';
-import { buildTimeseriesQuery } from '@/lib/clickhouse/queries/timeseries';
+import { buildTimeseriesBatchQuery, type TimeseriesBatchDefinition } from '@/lib/clickhouse/queries/timeseries';
 import { withClusterAccess } from '@/lib/auth/middleware';
 import { timeseriesCache } from '@/lib/cache/timeseries-cache';
-import { getTimeseriesMetricGroup } from '@/lib/metrics/timeseries-groups';
+import { getTimeseriesMetricGroup, groupTimeseriesMetrics } from '@/lib/metrics/timeseries-groups';
 import { resolveTimeseriesRange, TimeseriesRangeError } from '@/lib/metrics/timeseries-range';
 
 type QueryResult = {
@@ -34,6 +34,10 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
       setTimeout(() => reject(new Error(`Query timeout after ${ms}ms [${label}]`)), ms)
     ),
   ]);
+}
+
+function isMissingColumnError(error: unknown): boolean {
+  return (error as { type?: unknown } | undefined)?.type === 'UNKNOWN_IDENTIFIER';
 }
 
 const EMPTY_DATA_OK_METRICS = new Set(['backgroundPool', 'fileDescriptors']);
@@ -88,19 +92,33 @@ export const GET = withClusterAccess(
         }
       }
 
-      const makeQuery = (
-        table: string,
-        metric: string,
-        queryFn: () => Promise<unknown[] | null>
-      ): Promise<QueryResult> => {
+      const runBatch = async ({ table, metrics, query, label, split }: TimeseriesBatchDefinition): Promise<QueryResult[]> => {
         const timeoutMs = TABLE_TIMEOUT_MS[table] ?? 20_000;
-        return withTimeout(queryFn(), timeoutMs, `${table}[${metric}]`)
-          .then(data => ({ table, metric, data: data ?? [], error: null }))
-          .catch((err: unknown) => {
-            const msg = err instanceof Error ? err.message : String(err);
-            logger.error(`[Timeseries API] ${table} error:`, msg);
-            return { table, metric, data: null, error: msg };
-          });
+        let queryError: unknown;
+
+        try {
+          const rows = await withTimeout(
+            executeClickHouseQuery(id, query, undefined, userId, {
+              label,
+              onError: (error) => { queryError = error; },
+            }),
+            timeoutMs,
+            label
+          );
+
+          // Older servers lack some log columns. Only the metrics that need them should fail.
+          if (metrics.length > 1 && isMissingColumnError(queryError)) {
+            const singles = metrics.map((metric) => runBatch(buildTimeseriesBatchQuery([metric], resolvedRange)));
+            return (await Promise.all(singles)).flat();
+          }
+
+          const rowsByMetric = split(rows ?? []);
+          return metrics.map((metric) => ({ table, metric, data: rowsByMetric[metric], error: null }));
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          logger.error(`[Timeseries API] ${table} error:`, msg);
+          return metrics.map((metric) => ({ table, metric, data: null, error: msg }));
+        }
       };
 
       let responsePayload: { metrics: Record<string, unknown[]>; errors: Record<string, string> };
@@ -111,15 +129,9 @@ export const GET = withClusterAccess(
         const responsePromise = (async () => {
           const result: Record<string, unknown[]> = {};
           const errors: Record<string, string> = {};
-          const promises = requestedMetrics.map((metric) => {
-            const query = buildTimeseriesQuery(metric, resolvedRange);
-
-            return makeQuery(query.table, metric, () =>
-              executeClickHouseQuery(id, query.query, undefined, userId, { label: query.label })
-            );
-          });
-
-          const results = await Promise.all(promises);
+          const batches = groupTimeseriesMetrics(requestedMetrics)
+            .map((metrics) => buildTimeseriesBatchQuery(metrics, resolvedRange));
+          const results = (await Promise.all(batches.map(runBatch))).flat();
 
           results.forEach(({ table, metric, data, error }) => {
             if (error) {

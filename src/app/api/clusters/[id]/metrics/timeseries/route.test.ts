@@ -57,3 +57,45 @@ describe('timeseries route cache', () => {
     expect(mocks.execute).toHaveBeenCalledTimes(callsPerLoad * 2);
   });
 });
+
+describe('timeseries route batching', () => {
+  type Context = { onError?: (error: unknown) => void };
+  const failWith = (type: string, context: Context) => {
+    context.onError?.(Object.assign(new Error(type), { type }));
+    return null;
+  };
+
+  it('reads a log table once for the metrics that share it', async () => {
+    mocks.execute.mockResolvedValue([{ time: 't', hostname: 'n1', http_connections: 1, tcp_connections: 2 }]);
+
+    const body = await get({ metrics: 'httpConnections,tcpConnections' });
+
+    expect(mocks.execute).toHaveBeenCalledTimes(1);
+    expect(body.metrics).toEqual({
+      httpConnections: [{ time: 't', hostname: 'n1', http_connections: 1 }],
+      tcpConnections: [{ time: 't', hostname: 'n1', tcp_connections: 2 }],
+    });
+  });
+
+  it('keeps the other charts working when the server lacks one column', async () => {
+    mocks.execute.mockImplementation(async (...args: unknown[]) =>
+      String(args[1]).includes('ZooKeeperSessionExpired')
+        ? failWith('UNKNOWN_IDENTIFIER', args[4] as Context)
+        : connections(1));
+
+    const body = await get({ metrics: 'httpConnections,keeperExceptions' });
+
+    expect(body.metrics).toEqual({ httpConnections: connections(1) });
+    expect(Object.keys(body.errors)).toEqual(['keeperExceptions']);
+  });
+
+  it('does not repeat an expensive scan after other failures', async () => {
+    mocks.execute.mockImplementation(async (...args: unknown[]) =>
+      failWith('MEMORY_LIMIT_EXCEEDED', args[4] as Context));
+
+    const body = await get({ metrics: 'httpConnections,tcpConnections' });
+
+    expect(mocks.execute).toHaveBeenCalledTimes(1);
+    expect(Object.keys(body.errors)).toEqual(['httpConnections', 'tcpConnections']);
+  });
+});
