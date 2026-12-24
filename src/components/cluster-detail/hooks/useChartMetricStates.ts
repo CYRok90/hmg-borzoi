@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buildTimeseriesSearchParams, type DashboardTimeRange } from "@/lib/metrics/timeseries-range";
-import { getTimeseriesMetricGroup } from "@/lib/metrics/timeseries-groups";
+import { getTimeseriesMetricGroup, groupTimeseriesMetrics } from "@/lib/metrics/timeseries-groups";
 import type { TimeRange } from "@/components/cluster-detail/shared/lib/chartConverters";
 
 export interface ChartMetricState<T = Record<string, unknown>> {
@@ -71,25 +71,44 @@ export function useChartMetricStates(
   const requestIdRef = useRef(0);
   const metricControllersRef = useRef<Record<string, AbortController>>({});
 
-  const abortMetricFetches = useCallback((metricsToAbort?: readonly string[]) => {
-    const targetMetrics = metricsToAbort ?? Object.keys(metricControllersRef.current);
-
-    targetMetrics.forEach((metric) => {
-      const controller = metricControllersRef.current[metric];
-      if (controller) {
-        controller.abort();
-        delete metricControllersRef.current[metric];
-      }
-    });
+  const abortMetricFetches = useCallback(() => {
+    Object.values(metricControllersRef.current).forEach((controller) => controller.abort());
+    metricControllersRef.current = {};
   }, []);
 
-  const fetchMetric = useCallback((metric: string, requestId: number, refreshToken?: string) => {
+  const fetchMetrics = useCallback((metricsToFetch: readonly string[], requestId: number, refreshToken?: string) => {
     const controller = new AbortController();
-    metricControllersRef.current[metric]?.abort();
-    metricControllersRef.current[metric] = controller;
+    const replacedControllers = metricsToFetch.map((metric) => metricControllersRef.current[metric]);
+    metricControllersRef.current = {
+      ...metricControllersRef.current,
+      ...Object.fromEntries(metricsToFetch.map((metric) => [metric, controller])),
+    };
+
+    // Other metrics may still be waiting for the same grouped request.
+    const activeControllers = new Set(Object.values(metricControllersRef.current));
+    replacedControllers.forEach((replaced) => {
+      if (replaced && !activeControllers.has(replaced)) {
+        replaced.abort();
+      }
+    });
+
+    // A retry takes a metric over, so an older grouped response must not overwrite it.
+    const getOwnedMetrics = () =>
+      metricsToFetch.filter((metric) => metricControllersRef.current[metric] === controller);
+
+    const updateOwnedMetrics = (getNextState: (metric: string, previousData: RawMetricState["data"]) => RawMetricState) => {
+      const ownedMetrics = getOwnedMetrics();
+
+      setStates((current) => ({
+        ...current,
+        ...Object.fromEntries(
+          ownedMetrics.map((metric) => [metric, getNextState(metric, current[metric]?.data ?? [])])
+        ),
+      }));
+    };
 
     const params = buildTimeseriesSearchParams(timeRange, timezone);
-    params.set("metrics", metric);
+    params.set("metrics", metricsToFetch.join(","));
     if (refreshToken) {
       params.set("refresh", refreshToken);
     }
@@ -108,16 +127,12 @@ export function useChartMetricStates(
           return;
         }
 
-        setStates((current) => {
+        updateOwnedMetrics((metric, previousData) => {
           const metricError = json.errors?.[metric] ?? null;
-          const previous = current[metric];
 
-          return {
-            ...current,
-            [metric]: metricError
-              ? { data: previous?.data ?? [], loading: false, error: metricError }
-              : { data: json.metrics?.[metric] ?? [], loading: false, error: null },
-          };
+          return metricError
+            ? { data: previousData, loading: false, error: metricError }
+            : { data: json.metrics?.[metric] ?? [], loading: false, error: null };
         });
       })
       .catch((error: unknown) => {
@@ -130,20 +145,13 @@ export function useChartMetricStates(
         }
 
         const message = error instanceof Error ? error.message : String(error);
-
-        setStates((current) => ({
-          ...current,
-          [metric]: {
-            data: current[metric]?.data ?? [],
-            loading: false,
-            error: message,
-          },
-        }));
+        updateOwnedMetrics((_metric, previousData) => ({ data: previousData, loading: false, error: message }));
       })
       .finally(() => {
-        if (metricControllersRef.current[metric] === controller) {
-          delete metricControllersRef.current[metric];
-        }
+        const ownedMetrics = new Set(getOwnedMetrics());
+        metricControllersRef.current = Object.fromEntries(
+          Object.entries(metricControllersRef.current).filter(([metric]) => !ownedMetrics.has(metric))
+        );
       });
   }, [clusterId, timeRange, timezone]);
 
@@ -165,8 +173,8 @@ export function useChartMetricStates(
       },
     }));
 
-    fetchMetric(metric, requestIdRef.current, `retry-${metric}-${Date.now()}`);
-  }, [clusterId, enabled, fetchMetric, requestedMetrics, supportedMetrics]);
+    fetchMetrics([metric], requestIdRef.current, `retry-${metric}-${Date.now()}`);
+  }, [clusterId, enabled, fetchMetrics, requestedMetrics, supportedMetrics]);
 
   useEffect(() => {
     if (!enabled || !clusterId || requestedMetrics.length === 0) {
@@ -207,18 +215,14 @@ export function useChartMetricStates(
       return nextStates;
     });
 
-    requestedMetrics.forEach((metric) => {
-      if (!supportedMetrics.has(metric)) {
-        return;
-      }
-
-      fetchMetric(metric, requestId, shouldForceRefresh ? String(options?.refreshNonce) : undefined);
+    groupTimeseriesMetrics(requestedMetrics).forEach((group) => {
+      fetchMetrics(group, requestId, shouldForceRefresh ? String(options?.refreshNonce) : undefined);
     });
 
     return () => {
       abortMetricFetches();
     };
-  }, [abortMetricFetches, clusterId, enabled, fetchMetric, options?.refreshNonce, preserveStateWhenDisabled, requestedMetrics, supportedMetrics]);
+  }, [abortMetricFetches, clusterId, enabled, fetchMetrics, options?.refreshNonce, preserveStateWhenDisabled, requestedMetrics, supportedMetrics]);
 
   useEffect(() => {
     return () => {

@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - Resizable Table Explorer in Query Editor and Databases, with keyboard controls and separately remembered widths
 - Helm chart (`deploy/helm/hmg-borzoi`) for Kubernetes deployment, with optional Ingress and in-cluster PostgreSQL
 
+### Changed
+
+- Reduce the ClickHouse load of cluster detail charts: charts that read `system.metric_log` or `system.query_log` share one query per table, the first load of a tab uses the timeseries cache, and a manual refresh updates it.
+
 ### Fixed
 
 - Restore cluster health scoring when the registered name identifies the ClickHouse cluster or an idle CPU sample exceeds 100%.
