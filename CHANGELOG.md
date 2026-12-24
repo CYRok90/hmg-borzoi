@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 - Restore cluster health scoring when the registered name identifies the ClickHouse cluster or an idle CPU sample exceeds 100%.
 - Sort size and duration columns (Active Merges, Distribution Queue, Replication Queue, DDL Queue, Failed Queries) by their actual value instead of the leading number, so `1000.00 MiB` no longer ranks above `4.00 GiB`.
+- Show the requested time range for ClickHouse servers that do not run in UTC. Charts and lists were shifted by the server's UTC offset and missed part of the data, and user statistics came from a different time range.
 
 ## [1.0.0] - 2026-10-28
 

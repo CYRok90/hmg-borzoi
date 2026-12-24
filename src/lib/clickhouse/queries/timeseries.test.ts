@@ -8,6 +8,15 @@ const window = {
 };
 
 describe('buildTimeseriesQuery system log filters', () => {
+  // event_date holds the server's local date, which can be a day ahead of or behind UTC.
+  it.each(['successQueries', 'httpConnections', 'memory', 'connectionErrors'])(
+    'includes the neighbouring dates for %s', (metric) => {
+      const query = buildTimeseriesQuery(metric, window).query;
+
+      expect(query).toContain(`event_date >= toDate('${window.startUtc.slice(0, 10)}') - 1`);
+      expect(query).toContain(`event_date <= toDate('${window.endUtc.slice(0, 10)}') + 1`);
+    });
+
   it('uses PREWHERE for metric_log metrics', () => {
     const query = buildTimeseriesQuery('currentQueryMemory', window).query;
 
@@ -40,7 +49,7 @@ describe('buildTimeseriesQuery system log filters', () => {
     expect(query).toContain("COLUMNS('^hostname$'), ''), 1) AS String) AS hostname");
     expect(query).toContain("COLUMNS('^metric$'), ''), 1) AS String) AS metric");
     expect(query).toContain("COLUMNS('^value$'), 0.0), 1) AS Float64) AS value");
-    expect(query).toContain("COLUMNS('^event_date$') APPLY (day -> day >= toDate('2026-06-01') AND day <= toDate('2026-06-01'))");
+    expect(query).toContain("COLUMNS('^event_date$') APPLY (day -> day >= toDate('2026-06-01') - 1 AND day <= toDate('2026-06-01') + 1)");
     expect(query).toContain("COLUMNS('^event_time$') APPLY (sample_time -> sample_time >= toDateTime('2026-06-01T00:00:00', 'UTC') AND sample_time < toDateTime('2026-06-01T01:00:00', 'UTC'))");
   });
 

@@ -41,7 +41,7 @@ describe('SnapshotQueries system log filters', () => {
   it('uses bounded PREWHERE for recent metric_log summaries', () => {
     const query = SnapshotQueries.getMetricLogOverviewSummary();
 
-    expect(query).toContain('PREWHERE event_date >= today()');
+    expect(query).toContain('PREWHERE event_date >= today() - 1');
     expect(query).toContain("event_time >= now() - INTERVAL 1 MINUTE");
     expect(query).toContain('event_time < now()');
     expect(query).not.toMatch(/\n\s*WHERE event_date\b/);
@@ -66,7 +66,7 @@ describe('SnapshotQueries system log filters', () => {
     );
 
     expect(query).toContain("PREWHERE event_date >= toDate('2026-06-01')");
-    expect(query).toContain("event_date <= toDate('2026-06-01')");
+    expect(query).toContain("event_date <= toDate('2026-06-01') + 1");
     expect(query).toContain("event_time >= toDateTime('2026-06-01T00:00:00', 'UTC')");
     expect(query).toContain("event_time < toDateTime('2026-06-01T01:00:00', 'UTC')");
     expect(query).toContain("WHERE type IN ('QueryFinish', 'ExceptionBeforeStart', 'ExceptionWhileProcessing')");

@@ -139,7 +139,7 @@ function buildCpuHistorySource(window: TimeseriesWindow): string {
       FROM merge('system', '^(asynchronous_metric_log(_[0-9]+)?|one)$')
       WHERE and(
         _table != 'one',
-        COLUMNS('^event_date$') APPLY (day -> day >= ${startDateExpr} AND day <= ${endDateExpr}),
+        COLUMNS('^event_date$') APPLY (day -> day >= ${startDateExpr} - 1 AND day <= ${endDateExpr} + 1),
         COLUMNS('^event_time$') APPLY (sample_time -> sample_time >= ${startTimeExpr} AND sample_time < ${endTimeExpr}),
         COLUMNS('^metric$') APPLY (metric -> ${CPU_IDLE_METRIC_FILTER}),
         1

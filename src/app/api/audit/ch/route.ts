@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { executeClickHouseQuery } from "@/lib/clickhouse/index";
-import { buildMonitoringQueryExclusion, escapeSqlString } from "@/lib/clickhouse/queries/helpers";
+import { buildEventDateConditions, buildMonitoringQueryExclusion, escapeSqlString } from "@/lib/clickhouse/queries/helpers";
 import { prisma } from "@/lib/prisma";
 import { withRole } from "@/lib/auth/middleware";
 import { hasClusterPermission } from "@/lib/auth/permissions";
@@ -97,8 +97,7 @@ export const GET = withRole(async (request, _context, user) => {
     };
 
     const whereConditions = [
-      `event_date >= toDate('${startDate}')`,
-      `event_date <= toDate('${endDate}')`,
+      ...buildEventDateConditions(`toDate('${startDate}')`, `toDate('${endDate}')`),
       `event_time >= toDateTime('${startUtc}', 'UTC')`,
       `event_time < toDateTime('${endUtc}', 'UTC')`,
       `type IN ('QueryFinish', 'ExceptionBeforeStart', 'ExceptionWhileProcessing')`,

@@ -60,12 +60,20 @@ export type SystemLogPrewhereParams = {
   endTimeExpr?: string;
 };
 
-export function buildSystemLogPrewhere(params: SystemLogPrewhereParams): string {
-  const conditions = [`event_date >= ${params.startDateExpr}`];
+/**
+ * event_date holds the server's local date, which can be a day ahead of or behind the
+ * requested one. It only narrows the scan, so allow a day on both sides; event_time
+ * sets the exact range.
+ */
+export function buildEventDateConditions(startDateExpr: string, endDateExpr?: string): string[] {
+  return [
+    `event_date >= ${startDateExpr} - 1`,
+    ...(endDateExpr ? [`event_date <= ${endDateExpr} + 1`] : []),
+  ];
+}
 
-  if (params.endDateExpr) {
-    conditions.push(`event_date <= ${params.endDateExpr}`);
-  }
+export function buildSystemLogPrewhere(params: SystemLogPrewhereParams): string {
+  const conditions = buildEventDateConditions(params.startDateExpr, params.endDateExpr);
 
   conditions.push(`event_time >= ${params.startTimeExpr}`);
 

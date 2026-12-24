@@ -21,7 +21,7 @@ function resolveDisplayRange(timeRange: TimeseriesRangeSelection, timezone: stri
 function buildLogPrewhere(startUtc: string, endUtc: string): string {
   const s = startUtc.slice(0, 10);
   const e = endUtc.slice(0, 10);
-  return `PREWHERE event_date BETWEEN toDate('${s}') AND toDate('${e}')
+  return `PREWHERE event_date BETWEEN toDate('${s}') - 1 AND toDate('${e}') + 1
        AND event_time BETWEEN toDateTime('${startUtc}', 'UTC')
                           AND toDateTime('${endUtc}', 'UTC')`;
 }
@@ -188,7 +188,7 @@ export function buildUserStatsDisplayQueries(timeRange: TimeseriesRangeSelection
   const startDate = startUtc.slice(0, 10);
   const endDate = endUtc.slice(0, 10);
 
-  const prewhere = `PREWHERE event_date BETWEEN toDate('${startDate}') AND toDate('${endDate}')
+  const prewhere = `PREWHERE event_date BETWEEN toDate('${startDate}') - 1 AND toDate('${endDate}') + 1
        AND event_time BETWEEN toDateTime('${startUtc}', 'UTC')
                           AND toDateTime('${endUtc}', 'UTC')`;
 

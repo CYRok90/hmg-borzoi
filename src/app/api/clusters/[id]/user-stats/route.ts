@@ -77,8 +77,8 @@ export const GET = withClusterAdmin(
       const queryLogPrewhere = buildSystemLogPrewhere({
         startDateExpr: `toDate('${startDateStr}')`,
         endDateExpr: `toDate('${endDateStr}')`,
-        startTimeExpr: `toDateTime('${startTimeStr}')`,
-        endTimeExpr: `toDateTime('${endTimeStr}')`,
+        startTimeExpr: `toDateTime('${startTimeStr}', 'UTC')`,
+        endTimeExpr: `toDateTime('${endTimeStr}', 'UTC')`,
       });
       const filteredQueryLog = `
         SELECT

@@ -46,6 +46,28 @@ const pendingClientCreations = new Map<string, {
   promise: Promise<UnifiedClickHouseClient | null>;
 }>();
 
+// The UI reads times without an offset as UTC, so do not return them in the server's time zone.
+const UTC_SESSION: ClickHouseSettings = { session_timezone: 'UTC' };
+const READONLY_ERROR_CODE = '164';
+
+function isReadonlyError(error: unknown): boolean {
+  return error instanceof Error && 'code' in error && error.code === READONLY_ERROR_CODE;
+}
+
+async function queryInUtc<T>(
+  client: UnifiedClickHouseClient,
+  query: string,
+  params?: Record<string, unknown>
+): Promise<T[]> {
+  try {
+    return await client.query<T>({ query, query_params: params, clickhouse_settings: UTC_SESSION });
+  } catch (error) {
+    // A readonly = 1 profile rejects every setting change. Keep its queries working.
+    if (!isReadonlyError(error)) throw error;
+    return client.query<T>({ query, query_params: params });
+  }
+}
+
 function getQueryPreview(query: string): string {
   return query.replace(/\s+/g, ' ').trim().slice(0, 180);
 }
@@ -257,7 +279,7 @@ export async function executeQueryWithClient<T = Record<string, unknown>>(
   const slowQueryThresholdMs = context?.slowQueryThresholdMs ?? DEFAULT_SLOW_QUERY_THRESHOLD_MS;
 
   try {
-    const rows = await client.query<T>({ query, query_params: params });
+    const rows = await queryInUtc<T>(client, query, params);
     const durationMs = Date.now() - startedAt;
 
     if (durationMs >= slowQueryThresholdMs) {
