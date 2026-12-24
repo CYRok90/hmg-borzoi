@@ -333,7 +333,7 @@ WHERE metric IN (
 SETTINGS skip_unavailable_shards = 1;
 
 -- [2] error_log (connection errors, last 1 min)
-SELECT COALESCE(count(*), 0) AS connection_errors
+SELECT COALESCE(sum(value), 0) AS connection_errors
 FROM clusterAllReplicas(
   (SELECT cluster FROM system.clusters WHERE is_local = 1 LIMIT 1),
   merge('system', '^error_log(_\\d+)?$')

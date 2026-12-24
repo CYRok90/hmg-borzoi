@@ -351,7 +351,7 @@ function buildConnectionErrorsTimeseriesQuery(window: TimeseriesWindow): string 
     SELECT
       toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND) as time,
       hostname,
-      round(count(*) / (${window.intervalSeconds} / 60), 2) as connection_errors
+      round(sum(value) / (${window.intervalSeconds} / 60), 2) as connection_errors
     FROM ${clusterSystemLogTableExpr('error_log')}
     ${buildWindowPrewhere(window)}
     WHERE code = 210

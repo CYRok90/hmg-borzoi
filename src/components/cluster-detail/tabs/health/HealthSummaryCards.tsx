@@ -186,7 +186,7 @@ SETTINGS skip_unavailable_shards = 1`}
                 description=""
                 query={`-- snapshot: network connection errors in the last 1 minute
 -- code=210 (NETWORK_ERROR)
-SELECT COALESCE(count(*), 0) AS connection_errors
+SELECT COALESCE(sum(value), 0) AS connection_errors
 FROM clusterAllReplicas(
   (SELECT cluster FROM system.clusters
    WHERE is_local = 1 LIMIT 1),

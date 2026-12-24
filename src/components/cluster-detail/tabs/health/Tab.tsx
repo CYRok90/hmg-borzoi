@@ -192,8 +192,8 @@ export function HealthTab({
           onRetry={metricsData.connectionErrors.retry}
           chartQuery={displayQueries.errorLog}
           yAxisLabel="Count"
-          yAxisDescription="count(*) / (intervalSeconds / 60) → average connection errors per minute within the interval"
-          aggregation="count / time-normalized"
+          yAxisDescription="sum(value) / (intervalSeconds / 60) → average connection errors per minute within the interval"
+          aggregation="sum / time-normalized"
         />
 
         <MetricChart
