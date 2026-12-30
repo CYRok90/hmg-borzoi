@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { executeClickHouseQuery } from '@/lib/clickhouse/index';
 import { buildTimeseriesBatchQuery, type TimeseriesBatchDefinition } from '@/lib/clickhouse/queries/timeseries';
 import { withClusterAccess } from '@/lib/auth/middleware';
+import { credentialCache } from '@/lib/cache/credential-cache';
 import { timeseriesCache } from '@/lib/cache/timeseries-cache';
 import { getTimeseriesMetricGroup, groupTimeseriesMetrics } from '@/lib/metrics/timeseries-groups';
 import { resolveTimeseriesRange, TimeseriesRangeError } from '@/lib/metrics/timeseries-range';
@@ -38,8 +39,11 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
   ]);
 }
 
-function isMissingColumnError(error: unknown): boolean {
-  return (error as { type?: unknown } | undefined)?.type === 'UNKNOWN_IDENTIFIER';
+// One column can fail the whole batch: older servers lack some, and a role may not read others.
+const COLUMN_ERROR_TYPES = new Set<unknown>(['UNKNOWN_IDENTIFIER', 'ACCESS_DENIED']);
+
+function isColumnError(error: unknown): boolean {
+  return COLUMN_ERROR_TYPES.has((error as { type?: unknown } | undefined)?.type);
 }
 
 const EMPTY_DATA_OK_METRICS = new Set(['backgroundPool', 'fileDescriptors']);
@@ -82,7 +86,8 @@ export const GET = withClusterAccess(
         intervalSeconds: resolvedRange.intervalSeconds,
       });
 
-      const cacheScopeClusterId = `${id}:user:${userId ?? 'anonymous'}`;
+      // Charts read with a previous login or cluster address must not be reused, even if they arrive late.
+      const cacheScopeClusterId = `${id}:user:${userId ?? 'anonymous'}:credentials:${credentialCache.generation}`;
       const cachedMetrics: Record<string, unknown[]> = bypassCache ? {} : Object.fromEntries(
         requestedMetrics.flatMap((metric) => {
           const data = timeseriesCache.get<unknown[]>(cacheScopeClusterId, [metric], resolvedRange.cacheKey);
@@ -107,15 +112,19 @@ export const GET = withClusterAccess(
             label
           );
 
-          // Older servers lack some log columns. Halve the batch until only the metrics that need them fail.
-          if (metrics.length > 1 && isMissingColumnError(queryError)) {
+          // Halve the batch until only the metrics that need the unreadable columns fail.
+          if (metrics.length > 1 && isColumnError(queryError)) {
             const middle = Math.ceil(metrics.length / 2);
             const halves = [metrics.slice(0, middle), metrics.slice(middle)]
               .map((half) => runBatch(buildTimeseriesBatchQuery(half, resolvedRange)));
             return (await Promise.all(halves)).flat();
           }
 
-          const rowsByMetric = split(rows ?? []);
+          if (rows === null) {
+            return metrics.map((metric) => ({ table, metric, data: null, error: `Failed to query ${table}` }));
+          }
+
+          const rowsByMetric = split(rows);
           return metrics.map((metric) => ({ table, metric, data: rowsByMetric[metric], error: null }));
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
@@ -129,6 +138,7 @@ export const GET = withClusterAccess(
       if (pendingTimeseriesResponses.has(pendingRequestKey)) {
         responsePayload = await pendingTimeseriesResponses.get(pendingRequestKey)!;
       } else {
+        const requestedAt = performance.now();
         const responsePromise = (async () => {
           const result: Record<string, unknown[]> = {};
           const errors: Record<string, string> = {};
@@ -158,6 +168,11 @@ export const GET = withClusterAccess(
             }
           });
 
+          // A refresh skips reading the cache but still updates it. Failed metrics stay uncached.
+          Object.entries(result).forEach(([metric, data]) => {
+            timeseriesCache.set(cacheScopeClusterId, [metric], resolvedRange.cacheKey, data, requestedAt);
+          });
+
           return { metrics: result, errors };
         })();
 
@@ -183,14 +198,9 @@ export const GET = withClusterAccess(
         ...(Object.keys(responsePayload.errors).length > 0 && { errors: responsePayload.errors }),
       };
 
-      // A refresh skips reading the cache but still updates it. Failed metrics stay uncached.
-      const fetchedMetrics = Object.entries(responsePayload.metrics);
-      fetchedMetrics.forEach(([metric, data]) => {
-        timeseriesCache.set(cacheScopeClusterId, [metric], resolvedRange.cacheKey, data);
-      });
-
-      if (fetchedMetrics.length > 0) {
- logger.debug('[Timeseries API] :', { clusterId: id, success: fetchedMetrics.length, errors: Object.keys(responsePayload.errors).length, cacheKey: resolvedRange.cacheKey });
+      const fetchedCount = Object.keys(responsePayload.metrics).length;
+      if (fetchedCount > 0) {
+ logger.debug('[Timeseries API] :', { clusterId: id, success: fetchedCount, errors: Object.keys(responsePayload.errors).length, cacheKey: resolvedRange.cacheKey });
       }
 
       return NextResponse.json(responseData);

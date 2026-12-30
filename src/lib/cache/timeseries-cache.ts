@@ -8,6 +8,7 @@ interface CacheEntry<T> {
   data: T;
   expiresAt: number;
   createdAt: number;
+  requestedAt: number;
 }
 
 const globalForTimeseriesCache = globalThis as typeof globalThis & {
@@ -89,15 +90,27 @@ class TimeseriesCache {
   }
 
   /**
-   * Store data in cache
+   * Store data in cache, unless a request that started later has already stored its result
+   *
+   * @param requestedAt performance.now() at the start of the request
    */
-  set<T>(clusterId: string, metrics: string[], rangeKey: string, data: T): void {
+  set<T>(
+    clusterId: string,
+    metrics: string[],
+    rangeKey: string,
+    data: T,
+    requestedAt: number = performance.now()
+  ): void {
     const key = this.generateKey(clusterId, metrics, rangeKey);
+    if ((this.cache.get(key)?.requestedAt ?? -Infinity) > requestedAt) {
+      return;
+    }
 
     const entry: CacheEntry<T> = {
       data,
       expiresAt: Date.now() + this.ttl + this.getJitterMs(key),
       createdAt: Date.now(),
+      requestedAt,
     };
 
     // Remove the oldest entry when max size is exceeded (LRU)

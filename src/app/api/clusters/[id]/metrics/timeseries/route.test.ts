@@ -13,6 +13,7 @@ vi.mock('@/lib/auth/middleware', () => ({
       handler(request, context, { id: 'u1', name: 'User', email: 'user@example.com', role: 'viewer' }),
 }));
 
+import { credentialCache } from '@/lib/cache/credential-cache';
 import { timeseriesCache } from '@/lib/cache/timeseries-cache';
 import { GET } from './route';
 
@@ -25,6 +26,12 @@ async function get(params: Record<string, string>) {
     { params: Promise.resolve({ id: 'c1' }) },
   );
   return response.json();
+}
+
+function deferNextQuery() {
+  let resolve!: (rows: unknown[]) => void;
+  mocks.execute.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+  return (rows: unknown[]) => resolve(rows);
 }
 
 const connections = (value: number) => [{ time: '2026-06-01 00:00:00', hostname: 'n1', http_connections: value }];
@@ -72,6 +79,64 @@ describe('timeseries route cache', () => {
     expect(body.metrics.httpConnections).toEqual(connections(1));
     expect(Object.keys(body.errors)).toEqual(['cpu']);
   });
+
+  it.each([
+    ["the user's ClickHouse login", () => credentialCache.invalidate('u1', 'c1')],
+    ['the cluster settings', () => credentialCache.invalidateCluster('c1')],
+  ])('does not reuse charts read before a change of %s', async (_change, applyChange) => {
+    mocks.execute.mockResolvedValueOnce(connections(1)).mockResolvedValueOnce(null);
+
+    await get({ metrics: 'httpConnections' });
+    applyChange();
+    const body = await get({ metrics: 'httpConnections' });
+
+    expect(body.metrics).toEqual({});
+    expect(Object.keys(body.errors)).toEqual(['httpConnections']);
+  });
+
+  it('neither shares nor caches a response that was in flight when the login changed', async () => {
+    const finishOldLogin = deferNextQuery();
+    const oldLogin = get({ metrics: 'httpConnections' });
+    await vi.waitFor(() => expect(mocks.execute).toHaveBeenCalledTimes(1));
+
+    credentialCache.invalidate('u1', 'c1');
+    mocks.execute.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+    const duringOldQuery = get({ metrics: 'httpConnections' });
+    await vi.waitFor(() => expect(mocks.execute).toHaveBeenCalledTimes(2));
+    finishOldLogin(connections(1));
+    await oldLogin;
+
+    expect((await duringOldQuery).metrics).toEqual({});
+    expect((await get({ metrics: 'httpConnections' })).metrics).toEqual({});
+  });
+
+  it('keeps a retried metric when an older grouped request finishes later', async () => {
+    const finishGroup = deferNextQuery();
+    const group = get({ metrics: 'httpConnections,tcpConnections' });
+    await vi.waitFor(() => expect(mocks.execute).toHaveBeenCalledTimes(1));
+
+    mocks.execute.mockResolvedValueOnce(connections(2));
+    await get({ metrics: 'httpConnections', refresh: 'retry' });
+    finishGroup([{ ...connections(1)[0], tcp_connections: 1 }]);
+    await group;
+    const later = await get({ metrics: 'httpConnections,tcpConnections' });
+
+    expect(later.metrics.httpConnections).toEqual(connections(2));
+    expect(later.metrics.tcpConnections).toHaveLength(1);
+    expect(mocks.execute).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['backgroundPool', 'fileDescriptors'])('does not cache a failed %s query as an empty chart', async (metric) => {
+    mocks.execute.mockResolvedValueOnce(null);
+    const failed = await get({ metrics: metric });
+    expect(Object.keys(failed.errors)).toEqual([metric]);
+
+    mocks.execute.mockResolvedValueOnce([]);
+    expect((await get({ metrics: metric })).metrics).toEqual({ [metric]: [] });
+
+    await get({ metrics: metric });
+    expect(mocks.execute).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('timeseries route batching', () => {
@@ -93,10 +158,13 @@ describe('timeseries route batching', () => {
     });
   });
 
-  it('keeps the other charts working when the server lacks one column', async () => {
+  it.each([
+    ['the server lacks', 'UNKNOWN_IDENTIFIER'],
+    ['the user may not read', 'ACCESS_DENIED'],
+  ])('keeps the other charts working when %s one column', async (_reason, errorType) => {
     mocks.execute.mockImplementation(async (...args: unknown[]) =>
       String(args[1]).includes('ZooKeeperSessionExpired')
-        ? failWith('UNKNOWN_IDENTIFIER', args[4] as Context)
+        ? failWith(errorType, args[4] as Context)
         : connections(1));
 
     const body = await get({ metrics: 'httpConnections,keeperExceptions' });

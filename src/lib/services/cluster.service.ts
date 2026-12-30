@@ -10,7 +10,6 @@ import { executeClickHouseQuery, executeQueryWithClient, createClickHouseClient,
 import { credentialCache } from "@/lib/cache/credential-cache";
 import { clickHouseClientPool } from "@/lib/cache/client-pool";
 import { metricsCache } from "@/lib/cache/metrics-cache";
-import { timeseriesCache } from "@/lib/cache/timeseries-cache";
 import { logger } from "@/lib/utils/logger";
 
 function formatUptime(seconds: number): string {
@@ -770,7 +769,6 @@ export async function updateCluster(id: string, data: Partial<Cluster>): Promise
 
     credentialCache.invalidateCluster(id);
     clickHouseClientPool.invalidateCluster(id);
-    timeseriesCache.invalidateCluster(id);
 
     return convertPrismaCluster(cluster);
   } catch (error) {
