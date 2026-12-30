@@ -17,7 +17,7 @@ export const QUERY_TEMPLATES: QueryTemplate[] = [
   {
     id: 'memory_usage',
     name: 'Memory Usage',
-    description: 'System Memory Usage monitoring (GB)',
+    description: 'ClickHouse server memory usage (GiB)',
     category: 'system',
     query: `SELECT value / 1024 / 1024 / 1024 as memory_gb 
 FROM system.metrics 
@@ -108,7 +108,7 @@ WHERE last_error_time >= now() - INTERVAL {{timeRange}} MINUTE`,
   {
     id: 'replication_lag',
     name: 'Replication Lag',
-    description: 'Monitor replication queue size',
+    description: 'Largest replication queue among replicated tables on the connected server',
     category: 'system',
     query: `SELECT max(queue_size) as max_queue_size 
 FROM system.replicas`,

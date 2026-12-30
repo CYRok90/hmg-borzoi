@@ -19,10 +19,18 @@ describe('alert query templates', () => {
     expect(query).not.toContain('system.asynchronous_metrics');
   });
 
+  // The metric covers the server process, not the host, and the query divides by 1024^3.
+  it('describes the memory metric as ClickHouse server memory in GiB', () => {
+    expect(getTemplateById('memory_usage')?.description).toBe('ClickHouse server memory usage (GiB)');
+  });
+
   // Replicas can all be leaders at once (is_leader = 1 by default), so filtering on
   // is_leader = 0 left no replicas and max(queue_size) stayed 0.
-  it('checks the replication queue of every replica', () => {
+  it('checks the replication queue of all replicated tables on the connected server', () => {
     expect(templateQuery('replication_lag')).not.toMatch(/is_leader/);
+    expect(getTemplateById('replication_lag')?.description).toBe(
+      'Largest replication queue among replicated tables on the connected server'
+    );
   });
 
   // Queries that fail before they start (unknown table, missing grant, syntax error) are
