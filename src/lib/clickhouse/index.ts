@@ -38,6 +38,8 @@ interface ClickHouseQueryLogContext {
   userId?: string;
   label?: string;
   slowQueryThresholdMs?: number;
+  /** Called with the original error, because failed queries resolve to null. */
+  onError?: (error: unknown) => void;
 }
 
 const DEFAULT_SLOW_QUERY_THRESHOLD_MS = Number(process.env.CLICKHOUSE_SLOW_QUERY_MS ?? 3000);
@@ -281,6 +283,7 @@ export async function executeQueryWithClient<T = Record<string, unknown>>(
       query: getQueryPreview(query),
       error,
     });
+    context?.onError?.(error);
     return null;
   }
 }

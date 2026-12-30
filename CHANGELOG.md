@@ -16,7 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 - Restore cluster health scoring when the registered name identifies the ClickHouse cluster or an idle CPU sample exceeds 100%.
 - Sort size and duration columns (Active Merges, Distribution Queue, Replication Queue, DDL Queue, Failed Queries) by their actual value instead of the leading number, so `1000.00 MiB` no longer ranks above `4.00 GiB`.
-- List databases that have no tables yet, such as `default` on a new cluster, in Databases, the database selector and the Query Editor, and report each database's own engine instead of one of its table engines.
+- List databases that have no tables yet, such as `default` on a new cluster, in Databases, the database selector and the Query Editor, and report each database's own engine instead of one of its table engines. Accounts that cannot read `system.databases` still see the databases that have tables.
 - Keep every 15-second sample in node and network charts for Last 15 mins. Only the last sample of each minute was drawn, which hid short peaks.
 - Report the number of connection errors instead of the number of `system.error_log` rows. One row can stand for many errors, so bursts were shown as a single error.
 

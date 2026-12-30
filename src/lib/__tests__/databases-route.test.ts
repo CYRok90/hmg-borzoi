@@ -17,11 +17,27 @@ vi.mock('@/lib/auth/middleware', () => ({
 
 import { GET } from '@/app/api/clusters/[id]/databases/route';
 
-async function requestDatabaseListQuery(): Promise<string> {
-  await GET(new NextRequest('http://localhost/api/clusters/c1/databases'), {
+type QueryContext = { onError?: (error: unknown) => void };
+
+async function requestDatabases(): Promise<Response> {
+  return GET(new NextRequest('http://localhost/api/clusters/c1/databases'), {
     params: Promise.resolve({ id: 'c1' }),
   });
+}
+
+async function requestDatabaseListQuery(): Promise<string> {
+  await requestDatabases();
   return String(mocks.executeClickHouseQuery.mock.calls[0]?.[1] ?? '');
+}
+
+// executeClickHouseQuery resolves to null when a query fails and passes the error to onError.
+function failNextQuery(code: string) {
+  mocks.executeClickHouseQuery.mockImplementationOnce(
+    async (_id: string, _query: string, _params: unknown, _userId: string, context?: QueryContext) => {
+      context?.onError?.(Object.assign(new Error('Query failed'), { code }));
+      return null;
+    },
+  );
 }
 
 describe('GET /api/clusters/[id]/databases', () => {
@@ -45,5 +61,36 @@ describe('GET /api/clusters/[id]/databases', () => {
     const query = await requestDatabaseListQuery();
 
     expect(query).toMatch(/any\(engine\) AS engine\s+FROM clusterAllReplicas\([\s\S]*?,\s*system\.databases\)/);
+  });
+
+  // With join_use_nulls = 1 an unmatched LEFT JOIN row returns NULL, which DatabaseSelector
+  // rendered as an empty badge.
+  it('counts zero tables for a database without tables', async () => {
+    const query = await requestDatabaseListQuery();
+
+    expect(query).toMatch(/coalesce\(t\.tables, 0\)\s+AS tables/);
+  });
+
+  // A role that may read system.tables but not system.databases got an empty list.
+  it('lists the databases that have tables when system.databases is not readable', async () => {
+    const databases = [{ name: 'shop', engine: '', tables: '1', total_size: '4.04 KiB', total_bytes: '4137' }];
+    failNextQuery('497');
+    mocks.executeClickHouseQuery.mockResolvedValueOnce(databases);
+
+    const response = await requestDatabases();
+
+    expect(await response.json()).toEqual({ databases });
+    expect(mocks.executeClickHouseQuery).toHaveBeenCalledTimes(2);
+    const fallbackQuery = String(mocks.executeClickHouseQuery.mock.calls[1]?.[1]);
+    expect(fallbackQuery).toContain('system.tables');
+    expect(fallbackQuery).not.toContain('system.databases');
+  });
+
+  it('does not retry when the query fails for another reason', async () => {
+    failNextQuery('159');
+
+    await requestDatabases();
+
+    expect(mocks.executeClickHouseQuery).toHaveBeenCalledTimes(1);
   });
 });
