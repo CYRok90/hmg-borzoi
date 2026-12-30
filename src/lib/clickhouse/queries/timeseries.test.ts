@@ -60,9 +60,10 @@ describe('buildTimeseriesQuery system log filters', () => {
     expect(query).not.toMatch(/\n\s*WHERE event_date\b/);
   });
 
-  it('uses PREWHERE for error_log metrics', () => {
-    const query = buildTimeseriesQuery('connectionErrors', window).query;
+  it('normalizes the sum of error_log values to errors per minute', () => {
+    const query = buildTimeseriesQuery('connectionErrors', { ...window, intervalSeconds: 300 }).query;
 
+    expect(query).toContain('round(sum(value) / (300 / 60), 2) as connection_errors');
     expect(query).toContain("PREWHERE event_date >= toDate('2026-06-01')");
     expect(query).toContain('WHERE code = 210');
     expect(query).not.toMatch(/\n\s*WHERE event_date\b/);
