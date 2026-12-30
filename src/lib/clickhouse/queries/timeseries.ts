@@ -480,7 +480,7 @@ function buildQueryLogBatch(metrics: readonly string[], window: TimeseriesWindow
     metrics,
     query: `
     SELECT
-      toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND) as time,
+      toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND, 'UTC') as time,
       hostname,
       ${renderColumns(columns)}
     FROM ${clusterSystemLogTableExpr('query_log')}

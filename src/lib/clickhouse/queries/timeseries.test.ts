@@ -117,6 +117,13 @@ describe('buildTimeseriesBatchQuery', () => {
     expect(buildTimeseriesBatchQuery(metrics, window).query).toContain(filter);
   });
 
+  // The UI reads times without an offset as UTC, whatever the server's time zone is.
+  it('groups the shared query_log query by UTC time', () => {
+    const { query } = buildTimeseriesBatchQuery(['successQueries', 'queryType'], window);
+
+    expect(query).toMatch(/toStartOfInterval\(event_time, INTERVAL \d+ SECOND, 'UTC'\) as time/);
+  });
+
   it('keeps the plain query for a single metric', () => {
     const batch = buildTimeseriesBatchQuery(['cpu'], window);
 
