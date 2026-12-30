@@ -904,10 +904,10 @@ export const SnapshotQueries = {
   /**
    * Connection errors (last 1 minute)
    * - Aggregates network errors (code 210) from system.error_log
-   * - Count of connection errors within the last 1 minute
+   * - Each log row records the number of errors in its interval in value.
    */
   getConnectionErrors: () => `
-    SELECT COALESCE(count(*), 0) AS connection_errors
+    SELECT COALESCE(sum(value), 0) AS connection_errors
     FROM ${clusterSystemLogTableExpr('error_log')}
     ${LAST_MINUTE_EVENT_LOG_PREWHERE}
     WHERE code = 210
