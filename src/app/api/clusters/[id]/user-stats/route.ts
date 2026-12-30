@@ -103,7 +103,7 @@ export const GET = withClusterAdmin(
           avgIf(query_duration_ms, type = 'QueryFinish' AND is_initial) / 1000 AS avgDuration,
           sumIf(read_rows,    type = 'QueryFinish' AND is_initial) AS totalRows,
           sumIf(memory_usage, type = 'QueryFinish' AND is_initial) / 1024 / 1024 AS avgMemoryMB,
-          maxIf(event_time,   type = 'QueryFinish' AND is_initial) AS lastActive,
+          toTimeZone(maxIf(event_time,   type = 'QueryFinish' AND is_initial), 'UTC') AS lastActive,
           countIf(type IN ('ExceptionBeforeStart','ExceptionWhileProcessing') AND is_initial) AS failed,
           countIf(is_initial) AS total
         FROM filtered_query_log
@@ -196,7 +196,7 @@ export const GET = withClusterAdmin(
       const queryTrendQuery = `
         WITH filtered_query_log AS (${filteredQueryLog})
         SELECT
-          toStartOfInterval(event_time, INTERVAL ${intervalSeconds} SECOND) AS time,
+          toStartOfInterval(event_time, INTERVAL ${intervalSeconds} SECOND, 'UTC') AS time,
           user,
           countIf(type = 'QueryFinish') AS queries,
           sumIf(memory_usage, type = 'QueryFinish') / 1024 / 1024 AS avgMemoryMB
@@ -212,7 +212,7 @@ export const GET = withClusterAdmin(
       const readRowsQuery = `
         WITH filtered_query_log AS (${filteredQueryLog})
         SELECT
-          toDate(event_time) AS date,
+          toDate(event_time, 'UTC') AS date,
           user,
           sum(read_rows) AS totalRows
         FROM filtered_query_log

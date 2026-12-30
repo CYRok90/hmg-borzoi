@@ -111,7 +111,7 @@ function buildMetricLogTimeseriesQuery(metric: string, window: TimeseriesWindow)
 
   return `
     SELECT
-      toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND) as time,
+      toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND, 'UTC') as time,
       hostname,
       ${selectColumn}
     FROM ${clusterSystemLogTableExpr('metric_log')}
@@ -153,7 +153,7 @@ function buildAsyncMetricLogTimeseriesQuery(metric: string, window: TimeseriesWi
     // Apply the same idle cap as Cluster Health to each sample before averaging over time.
     return `
       SELECT
-        toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND) as time,
+        toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND, 'UTC') as time,
         hostname,
         round(100 * (1 - avg(least(idle_ratio, 1))), 2) as cpu_usage_percent
       FROM (
@@ -176,7 +176,7 @@ function buildAsyncMetricLogTimeseriesQuery(metric: string, window: TimeseriesWi
         round(memory_rss / nullIf(memory_total, 0) * 100, 2) as memory_usage_percent
       FROM (
         SELECT
-          toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND) as time,
+          toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND, 'UTC') as time,
           hostname,
           max(CASE WHEN metric = 'MemoryResident' THEN value ELSE 0 END) as memory_rss,
           max(CASE WHEN metric = 'OSMemoryTotal' THEN value ELSE 0 END) as memory_total
@@ -198,7 +198,7 @@ function buildAsyncMetricLogTimeseriesQuery(metric: string, window: TimeseriesWi
         round(disk_used / nullIf(disk_total, 0) * 100, 2) as disk_usage_percent
       FROM (
         SELECT
-          toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND) as time,
+          toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND, 'UTC') as time,
           hostname,
           max(CASE WHEN metric = 'FilesystemMainPathUsedBytes' THEN value ELSE 0 END) as disk_used,
           max(CASE WHEN metric = 'FilesystemMainPathTotalBytes' THEN value ELSE 0 END) as disk_total
@@ -220,7 +220,7 @@ function buildAsyncMetricLogTimeseriesQuery(metric: string, window: TimeseriesWi
         round(100 - (disk_used / nullIf(disk_total, 0) * 100), 2) as free_disk_space_percent
       FROM (
         SELECT
-          toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND) as time,
+          toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND, 'UTC') as time,
           hostname,
           max(CASE WHEN metric = 'FilesystemMainPathUsedBytes' THEN value ELSE 0 END) as disk_used,
           max(CASE WHEN metric = 'FilesystemMainPathTotalBytes' THEN value ELSE 0 END) as disk_total
@@ -242,7 +242,7 @@ function buildAsyncMetricLogTimeseriesQuery(metric: string, window: TimeseriesWi
         replication_lag_value as replication_delay_seconds
       FROM (
         SELECT
-          toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND) as time,
+          toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND, 'UTC') as time,
           hostname,
           max(CASE WHEN metric = 'ReplicasMaxAbsoluteDelay' THEN value ELSE 0 END) as replication_lag_value
         FROM ${clusterSystemLogTableExpr('asynchronous_metric_log')}
@@ -263,7 +263,7 @@ function buildAsyncMetricLogTimeseriesQuery(metric: string, window: TimeseriesWi
         replication_queue_value as queue_size
       FROM (
         SELECT
-          toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND) as time,
+          toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND, 'UTC') as time,
           hostname,
           max(CASE WHEN metric = 'ReplicasSumQueueSize' THEN value ELSE 0 END) as replication_queue_value
         FROM ${clusterSystemLogTableExpr('asynchronous_metric_log')}
@@ -284,7 +284,7 @@ function buildQueryLogTimeseriesQuery(metric: string, window: TimeseriesWindow):
     return `
       WITH upper(query) as query_upper
       SELECT
-        toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND) as time,
+        toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND, 'UTC') as time,
         hostname,
         multiIf(
           query_upper LIKE 'SELECT%', 'SELECT',
@@ -332,7 +332,7 @@ function buildQueryLogTimeseriesQuery(metric: string, window: TimeseriesWindow):
 
   return `
     SELECT
-      toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND) as time,
+      toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND, 'UTC') as time,
       hostname,
       ${selectColumn}
     FROM ${clusterSystemLogTableExpr('query_log')}
@@ -349,7 +349,7 @@ function buildQueryLogTimeseriesQuery(metric: string, window: TimeseriesWindow):
 function buildConnectionErrorsTimeseriesQuery(window: TimeseriesWindow): string {
   return `
     SELECT
-      toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND) as time,
+      toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND, 'UTC') as time,
       hostname,
       round(sum(value) / (${window.intervalSeconds} / 60), 2) as connection_errors
     FROM ${clusterSystemLogTableExpr('error_log')}

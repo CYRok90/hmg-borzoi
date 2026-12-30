@@ -35,7 +35,7 @@ export function buildQueriesPanelDisplayQueries(timeRange: TimeseriesRangeSelect
   exception, exception_code,
   query_duration_ms, memory_usage,
   formatReadableSize(memory_usage) AS readable_memory_usage,
-  event_time, query
+  toTimeZone(event_time, 'UTC') AS event_time, query
 FROM (
   SELECT *,
     row_number() OVER (
@@ -242,7 +242,7 @@ WITH
     LIMIT 3
   )
 SELECT
-  toStartOfInterval(event_time, INTERVAL ${intervalSeconds} SECOND) AS time,
+  toStartOfInterval(event_time, INTERVAL ${intervalSeconds} SECOND, 'UTC') AS time,
   user,
   countIf(type = 'QueryFinish') AS queries
 FROM filtered
@@ -276,7 +276,7 @@ WITH
     LIMIT 3
   )
 SELECT
-  toStartOfInterval(event_time, INTERVAL ${intervalSeconds} SECOND) AS time,
+  toStartOfInterval(event_time, INTERVAL ${intervalSeconds} SECOND, 'UTC') AS time,
   user,
   round(sumIf(memory_usage, type = 'QueryFinish') / 1024 / 1024, 2) AS memory_mb
 FROM filtered
@@ -299,7 +299,7 @@ WITH
     LIMIT 3
   )
 SELECT
-  toDate(event_time) AS date,
+  toDate(event_time, 'UTC') AS date,
   user,
   sumIf(read_rows, type = 'QueryFinish' AND is_initial) AS total_rows
 FROM filtered

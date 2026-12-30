@@ -136,7 +136,7 @@ describe('SnapshotQueries operations detail timestamps', () => {
   });
 
   it('aliases query_create_time as create_time for the DDL queue', () => {
-    expect(queries.getDDLQueueDetail).toContain('query_create_time AS create_time');
-    expect(queries.getDDLQueueDetailForNode).toContain('query_create_time AS create_time');
+    expect(queries.getDDLQueueDetail).toContain("toTimeZone(query_create_time, 'UTC') AS create_time");
+    expect(queries.getDDLQueueDetailForNode).toContain("toTimeZone(query_create_time, 'UTC') AS create_time");
   });
 });

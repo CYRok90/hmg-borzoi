@@ -152,7 +152,7 @@ export const GET = withRole(async (request, _context, user) => {
     const itemsQuery = `
       SELECT
         query_id as id,
-        event_time as timestamp,
+        toTimeZone(event_time, 'UTC') as timestamp,
         user as username,
         type as event_type,
         multiIf(

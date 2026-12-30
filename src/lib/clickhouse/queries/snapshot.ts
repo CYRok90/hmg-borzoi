@@ -361,7 +361,7 @@ export const SnapshotQueries = {
       exception_code AS code,
       any(exception) AS name,
       count() AS value,
-      max(event_time) AS last_error_time,
+      toTimeZone(max(event_time), 'UTC') AS last_error_time,
       argMax(exception, event_time) AS last_error_message
     FROM ${clusterSystemLogTableExpr('query_log')}
     ${LAST_SEVEN_DAYS_EVENT_LOG_PREWHERE}
@@ -398,7 +398,7 @@ export const SnapshotQueries = {
       memory_usage,
       formatReadableSize(memory_usage) AS readable_memory_usage,
       exception,
-      event_time
+      toTimeZone(event_time, 'UTC') AS event_time
     FROM ${clusterSystemLogTableExpr('query_log')}
     ${buildTimeWindowPrewhere(window)}
     WHERE type IN ('QueryFinish', 'ExceptionBeforeStart', 'ExceptionWhileProcessing')
@@ -442,7 +442,7 @@ export const SnapshotQueries = {
       query_duration_ms,
       memory_usage,
       readable_memory_usage,
-      event_time
+      toTimeZone(event_time, 'UTC') AS event_time
     FROM (
       SELECT
         query_id,
@@ -1077,7 +1077,7 @@ export const SnapshotQueries = {
     table,
     mutation_id,
     command,
-    create_time,
+    toTimeZone(create_time, 'UTC') AS create_time,
     parts_to_do,
     latest_fail_reason
   FROM clusterAllReplicas(
@@ -1102,7 +1102,7 @@ export const SnapshotQueries = {
     table,
     mutation_id,
     command,
-    create_time,
+    toTimeZone(create_time, 'UTC') AS create_time,
     parts_to_do,
     latest_fail_reason
   FROM system.mutations
@@ -1124,7 +1124,7 @@ export const SnapshotQueries = {
     query,
     initiator_host,
     status,
-    query_create_time AS create_time,
+    toTimeZone(query_create_time, 'UTC') AS create_time,
     dateDiff('second', query_create_time, now()) AS age_seconds,
     formatReadableTimeDelta(age_seconds) AS age,
     exception_text
@@ -1142,7 +1142,7 @@ export const SnapshotQueries = {
     query,
     initiator_host,
     status,
-    query_create_time AS create_time,
+    toTimeZone(query_create_time, 'UTC') AS create_time,
     dateDiff('second', query_create_time, now()) AS age_seconds,
     formatReadableTimeDelta(age_seconds) AS age,
     exception_text

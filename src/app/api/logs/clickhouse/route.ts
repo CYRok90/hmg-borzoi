@@ -114,7 +114,7 @@ SELECT
   name,
   code,
   value,
-  last_error_time,
+  toTimeZone(last_error_time, 'UTC') AS last_error_time,
   last_error_message,
   remote
 FROM system.errors
@@ -173,7 +173,7 @@ SETTINGS skip_unavailable_shards = 1
       const offset = (page - 1) * pageSize;
       const itemsQuery = `
 SELECT
-  event_time,
+  toTimeZone(event_time, 'UTC') AS event_time,
   level,
   logger_name,
   message,
@@ -244,7 +244,7 @@ SETTINGS skip_unavailable_shards = 1
       const offset = (page - 1) * pageSize;
       const itemsQuery = `
 SELECT
-  event_time,
+  toTimeZone(event_time, 'UTC') AS event_time,
   toString(type) AS type,
   user,
   toString(client_address) AS client_address,
@@ -288,7 +288,7 @@ LIMIT ${pageSize} OFFSET ${offset}
     if (type === "crash") {
       const sql = `
 SELECT
-  event_time,
+  toTimeZone(event_time, 'UTC') AS event_time,
   signal,
   thread_id,
   query_id,
