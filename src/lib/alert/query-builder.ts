@@ -1,11 +1,34 @@
 import { quoteIdentifier } from "@/lib/clickhouse/utils";
+import { hasAggregateCall } from './aggregate-functions';
 import { isAlertThresholdOperator } from './thresholds';
 
-// Aggregate calls, including combinators such as -If, -Array and -OrNull. A threshold on
-// their result cannot be moved into WHERE. Matching a non-aggregate (for example minus())
-// only makes the query wrapped, which filters the same result rows.
-const AGGREGATE_CALL_PATTERN =
-  /\b(?:count|sum|avg|min|max|any|arg(?:Min|Max)|uniq|quantile|median|group|topK|stddev|var|covar|corr|entropy)\w*\s*\(/i;
+function withoutSubqueries(query: string): string {
+  let result = '';
+  let subqueryDepth = 0;
+  for (const token of query.split(/(\(\s*(?:SELECT|WITH)\b|[()])/i)) {
+    if (subqueryDepth > 0) {
+      if (token.startsWith('(')) subqueryDepth += 1;
+      else if (token === ')') subqueryDepth -= 1;
+    } else if (token.length > 1 && token.startsWith('(')) {
+      subqueryDepth = 1;
+    } else {
+      result += token;
+    }
+  }
+  return result;
+}
+
+// ClickHouse rejects an aggregate result in WHERE (code 184), so those queries are wrapped and
+// filtered from outside. Wrapping applies the threshold after LIMIT, though, which can drop a
+// row that meets it. With LIMIT, wrap only if the threshold would go into WHERE of an aggregation.
+function needsWrapping(query: string): boolean {
+  if (/\b(sum|avg|count|min|max|any|groupArray)\s*\(/i.test(query)) return true;
+  if (!hasAggregateCall(query)) return false;
+
+  const outerQuery = withoutSubqueries(query);
+  if (!/\bLIMIT\b/i.test(outerQuery)) return true;
+  return hasAggregateCall(outerQuery) && !/\bGROUP\s+BY\b/i.test(outerQuery);
+}
 
 export interface FilterOptions {
   columnName?: string;
@@ -47,8 +70,7 @@ export function buildThresholdFilteredQuery(
     query: `SELECT * FROM (${queryTrimmed}) AS alert_result WHERE ${thresholdCondition}`,
     queryParams,
   });
-  const hasAggregateInSelect = AGGREGATE_CALL_PATTERN.test(queryTrimmed);
-  if (hasAggregateInSelect || columnName.includes('(')) return wrap();
+  if (needsWrapping(queryTrimmed) || columnName.includes('(')) return wrap();
 
   // Bound the lookahead's backtracking even for long runs of whitespace.
   const clauseTerminator = String.raw`\s*(?:GROUP\s{1,20}BY|ORDER\s{1,20}BY|LIMIT|FORMAT|SETTINGS|$)`;
