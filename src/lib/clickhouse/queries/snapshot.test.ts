@@ -110,9 +110,10 @@ describe('SnapshotQueries system log filters', () => {
     expect(query).toContain('ORDER BY user ASC, event_time DESC, query_id DESC');
   });
 
-  it('uses PREWHERE for recent error_log snapshots', () => {
+  it('sums the errors in recent error_log intervals, not the number of rows', () => {
     const query = SnapshotQueries.getConnectionErrors();
 
+    expect(query).toContain('COALESCE(sum(value), 0) AS connection_errors');
     expect(query).toContain('PREWHERE event_date >= toDate(now() - INTERVAL 1 DAY)');
     expect(query).toContain("event_time >= now() - INTERVAL 1 MINUTE");
     expect(query).toContain('WHERE code = 210');
