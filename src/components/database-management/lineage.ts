@@ -53,10 +53,9 @@ export function buildLineageDependencies(row: LineageRow, currentDb: string): Ta
   if (tableType === "Distributed") {
     const parsed = parseDistributedEngineFull(row.engineFull);
     if (!parsed?.table) return [];
-    const normalizedRef = normalizeDependencyRef(parsed.db || currentDb, parsed.table, currentDb);
     return [{
-      database: normalizedRef.database,
-      table: normalizedRef.table,
+      database: parsed.db || currentDb,
+      table: parsed.table,
       type: "source",
       relationshipType: "distributed_to_local",
     }];
@@ -68,13 +67,14 @@ export function buildLineageDependencies(row: LineageRow, currentDb: string): Ta
         const encoded = row.depTables[index];
         if (!encoded) return [];
 
+        // The rest is one complete table name, which may contain spaces, dots or colons.
         const [clause, ...rest] = encoded.split(":");
-        const normalizedRef = normalizeDependencyRef(db || currentDb, rest.join(":").trim(), currentDb);
-        if (!normalizedRef.table) return [];
+        const table = rest.join(":");
+        if (!table) return [];
 
         return [{
-          database: normalizedRef.database,
-          table: normalizedRef.table,
+          database: db || currentDb,
+          table,
           type: tableType === "MaterializedView" && clause === "TO" ? "target" : "source",
           relationshipType: tableType === "View" ? "view_to_table" : "materialized_view_to_table",
         }];
@@ -154,36 +154,4 @@ function dedupeLineageDependencies(dependencies: TableDependency[]): TableDepend
   });
 
   return [...deduped.values()];
-}
-
-export function normalizeDependencyRef(
-  database: string,
-  rawTable: string,
-  currentDb: string,
-): { database: string; table: string } {
-  const cleaned = rawTable
-    .replace(/[`"'()[\]]/g, "")
-    .replace(/[;,]/g, "")
-    .replace(/\s+AS\s+\w+$/i, "")
-    .replace(/\s+\w+$/i, "")
-    .trim();
-
-  if (!cleaned) {
-    return { database: database || currentDb, table: "" };
-  }
-
-  const parts = cleaned.split(".");
-  if (parts.length >= 2) {
-    const inferredDatabase = parts.at(-2)?.trim() || database || currentDb;
-    const inferredTable = parts.at(-1)?.trim() || "";
-    return {
-      database: inferredDatabase,
-      table: inferredTable,
-    };
-  }
-
-  return {
-    database: database || currentDb,
-    table: cleaned,
-  };
 }

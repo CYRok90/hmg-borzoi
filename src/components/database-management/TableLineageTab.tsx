@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { getTableType } from "./utils";
 import type { TableType } from "./types";
-import { buildLineageDependencies, buildLineageUrl, normalizeDependencyRef, type LineageRow } from "./lineage";
+import { buildLineageDependencies, buildLineageUrl, type LineageRow } from "./lineage";
 
 // ─────────────────────────────────────────────
 // Styles by table type
@@ -197,13 +197,8 @@ function buildGraph(
     });
     deps.forEach((dep) => {
       const cfg = EDGE_CFG[dep.relType] ?? { stroke: "#94a3b8", label: dep.relType };
-      const normalized = normalizeDependencyRef(dep.database, dep.table, focusDb);
-      const candidateKeys = [
-        `${normalized.database}.${normalized.table}`,
-        `${dep.database}.${dep.table}`,
-      ];
-      const targetKey = candidateKeys.find((candidate) => groupMeta.has(candidate));
-      if (!targetKey) return;
+      const targetKey = `${dep.database}.${dep.table}`;
+      if (!groupMeta.has(targetKey)) return;
 
       const displaySourceKey =
         dep.relType === "materialized_view_writes_to"

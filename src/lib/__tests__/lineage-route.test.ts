@@ -62,4 +62,32 @@ describe('GET /api/clusters/[id]/databases/[database]/lineage', () => {
       ['shop', 'totals'],
     ]));
   });
+
+  // The second lookup trimmed the name and treated a dot inside it as a database separator.
+  it.each([
+    ['surrounding spaces', ' padded name '],
+    ['a dot', 'spaced dotted.name'],
+  ])('keeps the full name of a table with %s and links the tables that read from it', async (_case, name) => {
+    const tables = await relatedTables('shop', name, [
+      { name, engine: 'MergeTree', engine_full: 'MergeTree ORDER BY x', create_table_query: '' },
+      {
+        name: 'dependent_view',
+        engine: 'View',
+        engine_full: '',
+        create_table_query: `CREATE VIEW shop.dependent_view (\`x\` UInt64) AS SELECT x FROM shop.\`${name}\``,
+      },
+      {
+        name: 'dependent_dist',
+        engine: 'Distributed',
+        engine_full: `Distributed('default', 'shop', '${name}', rand())`,
+        create_table_query: '',
+      },
+    ]);
+
+    expect(tables).toEqual([
+      ['shop', name],
+      ['shop', 'dependent_view'],
+      ['shop', 'dependent_dist'],
+    ]);
+  });
 });

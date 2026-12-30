@@ -32,39 +32,10 @@ import { logger } from "@/lib/utils/logger";
  *  - JOIN   db.table
  *  - TO     db.table  (MaterializedView target)
  *
- * If there is no db prefix, currentDb is used.
+ * If there is no db prefix, currentDb is used. Each capture is one complete identifier,
+ * so spaces and dots inside it belong to the name.
  */
 type DdlRefClause = "FROM" | "JOIN" | "TO";
-
-function normalizeDdlRef(
-  rawDatabase: string,
-  rawTable: string,
-  currentDb: string,
-): { database: string; table: string } {
-  // rawTable is a single identifier (a regex capture, the requested table or a
-  // Distributed argument), so a space belongs to the name and is not an alias.
-  const cleanedTable = rawTable
-    .replace(/[`"'()[\]]/g, "")
-    .replace(/[;,]/g, "")
-    .trim();
-
-  if (!cleanedTable) {
-    return { database: rawDatabase || currentDb, table: "" };
-  }
-
-  const parts = cleanedTable.split(".");
-  if (parts.length >= 2) {
-    return {
-      database: parts.at(-2)?.trim() || rawDatabase || currentDb,
-      table: parts.at(-1)?.trim() || "",
-    };
-  }
-
-  return {
-    database: rawDatabase || currentDb,
-    table: cleanedTable,
-  };
-}
 
 function extractDdlRefs(
   ddl: string,
@@ -87,16 +58,14 @@ function extractDdlRefs(
   let m: RegExpExecArray | null;
   while ((m = pattern.exec(ddl)) !== null) {
     const clause = m[1].toUpperCase() as DdlRefClause;
-    const rawDb  = m[2].replace(/`/g, "");
-    const rawTbl = m[3].replace(/`/g, "");
-    const normalized = normalizeDdlRef(rawDb, rawTbl, currentDb);
+    const database = m[2].replace(/`/g, "");
+    const table    = m[3].replace(/`/g, "");
     // Exclude system tables
-    if (normalized.database === "system" || normalized.database === "information_schema") continue;
-    if (!normalized.table) continue;
-    const key = `${clause}:${normalized.database}.${normalized.table}`;
+    if (database === "system" || database === "information_schema") continue;
+    const key = `${clause}:${database}.${table}`;
     if (!seen.has(key)) {
       seen.add(key);
-      results.push({ database: normalized.database, table: normalized.table, clause });
+      results.push({ database, table, clause });
     }
   }
 
@@ -109,15 +78,13 @@ function extractDdlRefs(
     const nextChar = ddl[patternNoDb.lastIndex] ?? "";
     if (nextChar === ".") continue;
     const clause = m[1].toUpperCase() as DdlRefClause;
-    const rawTbl = m[2].replace(/`/g, "");
-    const normalized = normalizeDdlRef(currentDb, rawTbl, currentDb);
+    const table = m[2].replace(/`/g, "");
     // Filter out keywords that may be mistaken for table names
-    if (/^(SELECT|WHERE|GROUP|ORDER|HAVING|LIMIT|UNION|WITH|AS|ON|SET|BY|ALL)$/i.test(normalized.table)) continue;
-    if (!normalized.table) continue;
-    const key = `${clause}:${normalized.database}.${normalized.table}`;
+    if (/^(SELECT|WHERE|GROUP|ORDER|HAVING|LIMIT|UNION|WITH|AS|ON|SET|BY|ALL)$/i.test(table)) continue;
+    const key = `${clause}:${currentDb}.${table}`;
     if (!seen.has(key)) {
       seen.add(key);
-      results.push({ database: normalized.database, table: normalized.table, clause });
+      results.push({ database: currentDb, table, clause });
     }
   }
 
@@ -202,11 +169,9 @@ export const GET = withClusterAccess(async (request, { params }, user) => {
     // Build the set of related tables (keyed by database.table)
     const relatedRefs = new Map<string, { database: string; table: string }>();
     const addRelatedRef = (refDb: string, refTable: string) => {
-      const normalized = normalizeDdlRef(refDb, refTable, database);
-      if (!normalized.table) return;
-      const key = `${normalized.database}.${normalized.table}`;
+      const key = `${refDb}.${refTable}`;
       if (!relatedRefs.has(key)) {
-        relatedRefs.set(key, { database: normalized.database, table: normalized.table });
+        relatedRefs.set(key, { database: refDb, table: refTable });
       }
     };
 
