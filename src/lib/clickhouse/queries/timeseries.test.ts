@@ -131,3 +131,31 @@ describe('buildTimeseriesBatchQuery', () => {
     expect(batch.split([row])).toEqual({ cpu: [row] });
   });
 });
+
+describe('server-side guard rails', () => {
+  it('bounds every timeseries query with a server time limit and thread cap', () => {
+    const cases: Array<[string, string, number]> = [
+      ['currentQueryMemory', 'metric_log', 55], ['cpu', 'async_metric_log', 18],
+      ['queryDuration', 'query_log', 23], ['connectionErrors', 'error_log', 9],
+    ];
+    for (const [metric, , seconds] of cases) {
+      const query = buildTimeseriesQuery(metric, window).query;
+      expect(query).toContain(`skip_unavailable_shards = 1, max_execution_time = ${seconds}, max_threads = 4`);
+    }
+  });
+});
+
+describe('guard-rail fallback', () => {
+  it('removes only the guard rails and keeps skip_unavailable_shards', async () => {
+    const { withoutTimeseriesGuardRails, isSettingsRejectedError } = await import('./helpers');
+    const query = buildTimeseriesQuery('currentQueryMemory', window).query;
+    const plain = withoutTimeseriesGuardRails(query);
+    expect(plain).toContain('SETTINGS skip_unavailable_shards = 1');
+    expect(plain).not.toContain('max_execution_time');
+    expect(plain).not.toContain('max_threads');
+    expect(isSettingsRejectedError({ type: 'READONLY' })).toBe(true);
+    expect(isSettingsRejectedError({ type: 'READONLY_SETTING' })).toBe(true);
+    expect(isSettingsRejectedError({ type: 'UNKNOWN_IDENTIFIER' })).toBe(false);
+    expect(isSettingsRejectedError(undefined)).toBe(false);
+  });
+});

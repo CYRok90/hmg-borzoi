@@ -8,6 +8,7 @@ import {
   CPU_IDLE_METRIC_FILTER,
   CPU_IDLE_RATIO_SQL,
   escapeSqlString,
+  timeseriesSettingsClause,
 } from './helpers';
 
 type TimeseriesWindow = Pick<ResolvedTimeseriesRange, 'startUtc' | 'endUtc' | 'intervalSeconds'>;
@@ -149,7 +150,7 @@ function buildMetricLogTimeseriesQuery(columns: SelectColumns, window: Timeserie
     ${buildWindowPrewhere(window)}
     GROUP BY time, hostname
     ORDER BY time, hostname
-    SETTINGS skip_unavailable_shards = 1
+    SETTINGS ${timeseriesSettingsClause('metric_log')}
   `;
 }
 
@@ -195,7 +196,7 @@ function buildAsyncMetricLogTimeseriesQuery(metric: string, window: TimeseriesWi
       )
       GROUP BY time, hostname
       ORDER BY time, hostname
-      SETTINGS skip_unavailable_shards = 1
+      SETTINGS ${timeseriesSettingsClause('async_metric_log')}
     `;
   }
 
@@ -217,7 +218,7 @@ function buildAsyncMetricLogTimeseriesQuery(metric: string, window: TimeseriesWi
         GROUP BY time, hostname
       )
       ORDER BY time, hostname
-      SETTINGS skip_unavailable_shards = 1
+      SETTINGS ${timeseriesSettingsClause('async_metric_log')}
     `;
   }
 
@@ -239,7 +240,7 @@ function buildAsyncMetricLogTimeseriesQuery(metric: string, window: TimeseriesWi
         GROUP BY time, hostname
       )
       ORDER BY time, hostname
-      SETTINGS skip_unavailable_shards = 1
+      SETTINGS ${timeseriesSettingsClause('async_metric_log')}
     `;
   }
 
@@ -261,7 +262,7 @@ function buildAsyncMetricLogTimeseriesQuery(metric: string, window: TimeseriesWi
         GROUP BY time, hostname
       )
       ORDER BY time, hostname
-      SETTINGS skip_unavailable_shards = 1
+      SETTINGS ${timeseriesSettingsClause('async_metric_log')}
     `;
   }
 
@@ -282,7 +283,7 @@ function buildAsyncMetricLogTimeseriesQuery(metric: string, window: TimeseriesWi
         GROUP BY time, hostname
       )
       ORDER BY time, hostname
-      SETTINGS skip_unavailable_shards = 1
+      SETTINGS ${timeseriesSettingsClause('async_metric_log')}
     `;
   }
 
@@ -303,7 +304,7 @@ function buildAsyncMetricLogTimeseriesQuery(metric: string, window: TimeseriesWi
         GROUP BY time, hostname
       )
       ORDER BY time, hostname
-      SETTINGS skip_unavailable_shards = 1
+      SETTINGS ${timeseriesSettingsClause('async_metric_log')}
     `;
   }
 
@@ -357,7 +358,7 @@ function buildQueryLogTimeseriesQuery(metric: string, window: TimeseriesWindow):
         )
       GROUP BY time, hostname, query_type
       ORDER BY time, hostname, query_type
-      SETTINGS skip_unavailable_shards = 1
+      SETTINGS ${timeseriesSettingsClause('query_log')}
     `;
   }
 
@@ -378,7 +379,7 @@ function buildQueryLogTimeseriesQuery(metric: string, window: TimeseriesWindow):
       AND ${buildMonitoringQueryExclusion()}
     GROUP BY time, hostname
     ORDER BY time, hostname
-    SETTINGS skip_unavailable_shards = 1
+    SETTINGS ${timeseriesSettingsClause('query_log')}
   `;
 }
 
@@ -394,7 +395,7 @@ function buildConnectionErrorsTimeseriesQuery(window: TimeseriesWindow): string 
     WHERE code = 210
     GROUP BY time, hostname
     ORDER BY time, hostname
-    SETTINGS skip_unavailable_shards = 1
+    SETTINGS ${timeseriesSettingsClause('error_log')}
   `;
 }
 
@@ -489,10 +490,95 @@ function buildQueryLogBatch(metrics: readonly string[], window: TimeseriesWindow
       AND ${buildMonitoringQueryExclusion()}
     GROUP BY time, hostname
     ORDER BY time, hostname
-    SETTINGS skip_unavailable_shards = 1
+    SETTINGS ${timeseriesSettingsClause('query_log')}
   `,
     label: `timeseries.query_log:${metrics.join(',')}`,
     split: (rows) => Object.fromEntries(metrics.map((metric) => [metric, splitQueryLogRows(metric, rows)])),
+  };
+}
+
+// async_metric_log metrics: the metric names each one reads and the columns it returns.
+const ASYNC_METRIC_DEFS: Record<string, { names: string[]; columns: SelectColumns; outer: SelectColumns }> = {
+  memory: {
+    names: ['MemoryResident', 'OSMemoryTotal'],
+    columns: {
+      memory_rss: "max(CASE WHEN metric = 'MemoryResident' THEN value ELSE 0 END)",
+      memory_total: "max(CASE WHEN metric = 'OSMemoryTotal' THEN value ELSE 0 END)",
+    },
+    outer: { memory_usage_percent: 'round(memory_rss / nullIf(memory_total, 0) * 100, 2)' },
+  },
+  disk: {
+    names: ['FilesystemMainPathUsedBytes', 'FilesystemMainPathTotalBytes'],
+    columns: {
+      disk_used: "max(CASE WHEN metric = 'FilesystemMainPathUsedBytes' THEN value ELSE 0 END)",
+      disk_total: "max(CASE WHEN metric = 'FilesystemMainPathTotalBytes' THEN value ELSE 0 END)",
+    },
+    outer: { disk_usage_percent: 'round(disk_used / nullIf(disk_total, 0) * 100, 2)' },
+  },
+  freeDiskSpace: {
+    names: ['FilesystemMainPathUsedBytes', 'FilesystemMainPathTotalBytes'],
+    columns: {
+      disk_used: "max(CASE WHEN metric = 'FilesystemMainPathUsedBytes' THEN value ELSE 0 END)",
+      disk_total: "max(CASE WHEN metric = 'FilesystemMainPathTotalBytes' THEN value ELSE 0 END)",
+    },
+    outer: { free_disk_space_percent: 'round(100 - (disk_used / nullIf(disk_total, 0) * 100), 2)' },
+  },
+  replicationLag: {
+    names: ['ReplicasMaxAbsoluteDelay'],
+    columns: { replication_lag_value: "max(CASE WHEN metric = 'ReplicasMaxAbsoluteDelay' THEN value ELSE 0 END)" },
+    outer: { replication_delay_seconds: 'replication_lag_value' },
+  },
+  replicationQueue: {
+    names: ['ReplicasSumQueueSize'],
+    columns: { replication_queue_value: "max(CASE WHEN metric = 'ReplicasSumQueueSize' THEN value ELSE 0 END)" },
+    outer: { queue_size: 'replication_queue_value' },
+  },
+};
+
+function buildAsyncMetricLogBatch(metrics: readonly string[], window: TimeseriesWindow): TimeseriesBatchDefinition {
+  const defs = metrics.map((metric) => {
+    const def = ASYNC_METRIC_DEFS[metric];
+    if (!def) throw new Error(`No valid metric found for async_metric_log batch: ${metric}`);
+    return [metric, def] as const;
+  });
+  const names = Array.from(new Set(defs.flatMap(([, def]) => def.names)));
+  const inner: SelectColumns = Object.assign({}, ...defs.map(([, def]) => def.columns));
+  // A metric's own query returns a row only for buckets that have one of its samples.
+  const presence: Record<string, string> = {};
+  defs.forEach(([metric, def]) => {
+    presence[metric] = `has_${metric.toLowerCase()}`;
+    inner[presence[metric]] = `countIf(metric IN (${def.names.map((name) => `'${name}'`).join(', ')}))`;
+  });
+  const outer: SelectColumns = Object.assign({}, ...defs.map(([, def]) => def.outer), ...defs.map(([metric]) => ({ [presence[metric]]: presence[metric] })));
+
+  return {
+    table: 'async_metric_log',
+    metrics,
+    query: `
+      SELECT
+        time,
+        hostname,
+        ${renderColumns(outer)}
+      FROM (
+        SELECT
+          toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND) as time,
+          hostname,
+          ${renderColumns(inner)}
+        FROM ${clusterSystemLogTableExpr('asynchronous_metric_log')}
+        ${buildWindowPrewhere(window)}
+        WHERE metric IN (${names.map((name) => `'${name}'`).join(', ')})
+        GROUP BY time, hostname
+      )
+      ORDER BY time, hostname
+      SETTINGS ${timeseriesSettingsClause('async_metric_log')}
+    `,
+    label: `timeseries.async_metric_log:${metrics.join(',')}`,
+    split: (rows) => Object.fromEntries(defs.map(([metric, def]) => [
+      metric,
+      rows
+        .filter((row) => Number(row[presence[metric]]) > 0)
+        .map((row) => pickColumns(row, def.outer)),
+    ])),
   };
 }
 
@@ -511,6 +597,7 @@ export function buildTimeseriesBatchQuery(
 
   if (tables.size === 1 && tables.has('metric_log')) return buildMetricLogBatch(metrics, window);
   if (tables.size === 1 && tables.has('query_log')) return buildQueryLogBatch(metrics, window);
+  if (tables.size === 1 && tables.has('async_metric_log')) return buildAsyncMetricLogBatch(metrics, window);
 
   throw new Error(`Metrics cannot share one query: ${metrics.join(', ')}`);
 }

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { NextRequest } from 'next/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthedHandler } from '@/lib/auth/middleware';
 
 const mocks = vi.hoisted(() => ({ execute: vi.fn() }));
@@ -199,5 +199,129 @@ describe('timeseries route batching', () => {
 
     expect(mocks.execute).toHaveBeenCalledTimes(1);
     expect(Object.keys(body.errors)).toEqual(['httpConnections', 'tcpConnections']);
+  });
+});
+
+describe('timeseries route guard rails', () => {
+  type Context = { onError?: (error: unknown) => void };
+  const failWith = (type: string, context: Context) => {
+    context.onError?.(Object.assign(new Error(type), { type }));
+    return null;
+  };
+
+  it.each(['backgroundPool', 'fileDescriptors', 'httpConnections'])(
+    'reports a server-side timeout of %s as an error and does not cache it',
+    async (metric) => {
+      mocks.execute.mockImplementation(async (...args: unknown[]) => failWith('TIMEOUT_EXCEEDED', args[4] as Context));
+
+      const body = await get({ metrics: metric });
+      expect(body.metrics).toEqual({});
+      expect(Object.keys(body.errors)).toEqual([metric]);
+      expect(body.errors[metric]).not.toMatch(/^No data/);
+
+      // nothing was cached, so the next load asks ClickHouse again
+      mocks.execute.mockClear();
+      mocks.execute.mockResolvedValue(connections(1));
+      await get({ metrics: metric });
+      expect(mocks.execute).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('retries once without the guard rails when the account may not change settings', async () => {
+    mocks.execute.mockImplementation(async (...args: unknown[]) =>
+      String(args[1]).includes('max_execution_time') ? failWith('READONLY', args[4] as Context) : connections(1));
+
+    const body = await get({ metrics: 'httpConnections' });
+
+    expect(mocks.execute).toHaveBeenCalledTimes(2);
+    const [first, second] = mocks.execute.mock.calls.map((call) => String(call[1]));
+    expect(first).toContain('max_execution_time');
+    expect(second).not.toContain('max_execution_time');
+    expect(second).not.toContain('max_threads');
+    expect(second).toContain('skip_unavailable_shards = 1');
+    expect(body.metrics).toEqual({ httpConnections: connections(1) });
+  });
+
+  it.each(['READONLY_SETTING', 'SETTING_CONSTRAINT_VIOLATION'])('also treats %s as a rejected setting', async (type) => {
+    mocks.execute.mockImplementation(async (...args: unknown[]) =>
+      String(args[1]).includes('max_execution_time') ? failWith(type, args[4] as Context) : connections(1));
+
+    const body = await get({ metrics: 'httpConnections' });
+
+    expect(mocks.execute).toHaveBeenCalledTimes(2);
+    expect(body.metrics).toEqual({ httpConnections: connections(1) });
+  });
+
+  it('does not retry again when the query still fails without the guard rails', async () => {
+    mocks.execute.mockImplementation(async (...args: unknown[]) => failWith('READONLY', args[4] as Context));
+
+    const body = await get({ metrics: 'httpConnections' });
+
+    expect(mocks.execute).toHaveBeenCalledTimes(2);
+    expect(Object.keys(body.errors)).toEqual(['httpConnections']);
+  });
+
+  it('does not retry for errors that are not about settings', async () => {
+    mocks.execute.mockImplementation(async (...args: unknown[]) => failWith('UNKNOWN_IDENTIFIER', args[4] as Context));
+
+    await get({ metrics: 'httpConnections' });
+
+    expect(mocks.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects an invalid time zone instead of using it in cache keys', async () => {
+    const response = await GET(
+      new NextRequest('http://localhost/api/clusters/c1/metrics/timeseries?metrics=httpConnections&timezone=not-a-zone'),
+      { params: Promise.resolve({ id: 'c1' }) },
+    );
+
+    expect(response.status).toBe(400);
+    expect(mocks.execute).not.toHaveBeenCalled();
+  });
+});
+
+describe('timeseries route cache lifetime', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    timeseriesCache.setTTL(60);
+    // setTTL marks the TTL as configured; restore the unconfigured default for other tests
+    (timeseriesCache as unknown as { ttlConfigured: boolean }).ttlConfigured = false;
+  });
+
+  it('keeps a finished range for the bucket length, but not longer than the default for ranges that reach into the present', async () => {
+    const complete = timeseriesCache.ttlForInterval(1200, true);
+    const unfinished = timeseriesCache.ttlForInterval(1200, false);
+
+    expect(complete).toBe(10 * 60 * 1000);
+    expect(unfinished).toBe(60 * 1000);
+  });
+
+  it('lets the configured TTL win, so 0 disables caching', async () => {
+    timeseriesCache.setTTL(0);
+
+    expect(timeseriesCache.ttlForInterval(1200, true)).toBe(0);
+    const spy = vi.spyOn(timeseriesCache, 'set');
+    mocks.execute.mockResolvedValue(connections(1));
+    await get({ metrics: 'httpConnections' });
+
+    const ttl = spy.mock.calls[0]?.[5];
+    spy.mockRestore();
+    expect(ttl).toBe(0);
+  });
+
+  it('uses the short default for an absolute range that ends now', async () => {
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const stamp = (d: Date) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+    const spy = vi.spyOn(timeseriesCache, 'set');
+    mocks.execute.mockResolvedValue(connections(1));
+
+    await get({ metrics: 'httpConnections', from: stamp(new Date(now.getTime() - 24 * 3600 * 1000)), to: stamp(new Date(now.getTime() + 60_000)) });
+    await get({ metrics: 'tcpConnections', from: '2026-06-01T00:00', to: '2026-06-02T00:00' });
+
+    const ttls = spy.mock.calls.map((call) => call[5]);
+    spy.mockRestore();
+    expect(ttls[0]).toBe(60 * 1000);
+    expect(ttls[1]).toBe(10 * 60 * 1000);
   });
 });

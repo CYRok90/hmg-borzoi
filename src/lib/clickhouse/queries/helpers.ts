@@ -90,3 +90,49 @@ export function clusterSystemLogTableExpr(
   merge('system', '^${escapedTable}(_\\\\d+)?$')
 )`;
 }
+
+/**
+ * Server-side guard rails for monitoring reads of system log tables.
+ * The API-level Promise.race timeouts never cancel the SQL, so a slow chart query kept running
+ * on every replica after the browser gave up. max_execution_time makes the server stop it, and
+ * max_threads bounds the CPU one chart query may take on each replica.
+ */
+const TIMESERIES_MAX_EXECUTION_SECONDS: Record<string, number> = {
+  metric_log: 55,
+  async_metric_log: 18,
+  query_log: 23,
+  error_log: 9,
+};
+
+function readPositiveInt(name: string, fallback: number): number {
+  const parsed = Number.parseInt(process.env[name] ?? '', 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+export function timeseriesSettingsClause(table: string): string {
+  const maxExecutionTime = TIMESERIES_MAX_EXECUTION_SECONDS[table] ?? 18;
+  const maxThreads = readPositiveInt('BORZOI_TIMESERIES_MAX_THREADS', 4);
+  return [
+    'skip_unavailable_shards = 1',
+    `max_execution_time = ${maxExecutionTime}`,
+    `max_threads = ${maxThreads}`,
+  ].join(', ');
+}
+
+/** ClickHouse error types raised when the account's profile forbids changing query settings. */
+const SETTINGS_REJECTED_ERROR_TYPES = new Set([
+  'READONLY',
+  'SETTING_CONSTRAINT_VIOLATION',
+  'READONLY_SETTING',
+  'UNKNOWN_SETTING',
+]);
+
+export function isSettingsRejectedError(error: unknown): boolean {
+  const type = (error as { type?: unknown } | undefined)?.type;
+  return typeof type === 'string' && SETTINGS_REJECTED_ERROR_TYPES.has(type);
+}
+
+/** Removes the guard-rail settings added by timeseriesSettingsClause, keeping the original behaviour. */
+export function withoutTimeseriesGuardRails(query: string): string {
+  return query.replace(/SETTINGS skip_unavailable_shards = 1, max_execution_time = \d+, max_threads = \d+/g, 'SETTINGS skip_unavailable_shards = 1');
+}

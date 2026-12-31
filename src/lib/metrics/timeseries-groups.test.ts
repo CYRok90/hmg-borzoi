@@ -17,4 +17,11 @@ describe("groupTimeseriesMetrics", () => {
   it("ignores unsupported metrics", () => {
     expect(groupTimeseriesMetrics(["unknown", "cpu"])).toEqual([["cpu"]]);
   });
+
+  it("shares one scan for the async metrics that only filter the metric column", () => {
+    expect(groupTimeseriesMetrics(["memory", "cpu", "disk", "replicationLag"])).toEqual([
+      ["memory", "disk", "replicationLag"],
+      ["cpu"],
+    ]);
+  });
 });

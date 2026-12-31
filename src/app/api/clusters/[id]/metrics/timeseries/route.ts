@@ -2,11 +2,13 @@ import { logger } from "@/lib/utils/logger";
 import { NextResponse } from 'next/server';
 import { executeClickHouseQuery } from '@/lib/clickhouse/index';
 import { buildTimeseriesBatchQuery, type TimeseriesBatchDefinition } from '@/lib/clickhouse/queries/timeseries';
+import { isSettingsRejectedError, withoutTimeseriesGuardRails } from '@/lib/clickhouse/queries/helpers';
 import { withClusterAccess } from '@/lib/auth/middleware';
 import { credentialCache } from '@/lib/cache/credential-cache';
 import { timeseriesCache } from '@/lib/cache/timeseries-cache';
 import { getTimeseriesMetricGroup, groupTimeseriesMetrics } from '@/lib/metrics/timeseries-groups';
 import { resolveTimeseriesRange, TimeseriesRangeError } from '@/lib/metrics/timeseries-range';
+import { withTimeseriesGate } from '@/lib/metrics/timeseries-gate';
 
 type QueryResult = {
   table: string;
@@ -94,6 +96,9 @@ export const GET = withClusterAccess(
           return data ? [[metric, data]] : [];
         })
       );
+      // An absolute range that reaches into the present has an unfinished last bucket.
+      const rangeComplete = resolvedRange.selection.mode === 'relative'
+        || resolvedRange.end.getTime() <= Date.now() - resolvedRange.intervalSeconds * 1000;
       const missingMetrics = requestedMetrics.filter((metric) => !cachedMetrics[metric]);
       const requestCacheKey = `${cacheScopeClusterId}:${resolvedRange.cacheKey}:${[...missingMetrics].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).join(',')}`;
       const pendingRequestKey = `${requestCacheKey}:refresh=${bypassCache ? '1' : '0'}`;
@@ -103,14 +108,26 @@ export const GET = withClusterAccess(
         let queryError: unknown;
 
         try {
-          const rows = await withTimeout(
-            executeClickHouseQuery(id, query, undefined, userId, {
-              label,
-              onError: (error) => { queryError = error; },
-            }),
-            timeoutMs,
-            label
+          // The timeout starts once the query holds a slot. Time spent waiting for a slot is
+          // bounded by the gate itself, and a query that gave up waiting never reaches ClickHouse.
+          const execute = (sql: string) => withTimeseriesGate(cacheScopeClusterId, () =>
+            withTimeout(
+              executeClickHouseQuery(id, sql, undefined, userId, {
+                label,
+                onError: (error) => { queryError = error; },
+              }),
+              timeoutMs,
+              label
+            )
           );
+          let rows = await execute(query);
+
+          // An account profile may forbid changing settings. Retry once without the guard rails
+          // so a chart never fails because of them.
+          if (rows === null && isSettingsRejectedError(queryError)) {
+            queryError = undefined;
+            rows = await execute(withoutTimeseriesGuardRails(query));
+          }
 
           // Halve the batch until only the metrics that need the unreadable columns fail.
           if (metrics.length > 1 && isColumnError(queryError)) {
@@ -169,8 +186,9 @@ export const GET = withClusterAccess(
           });
 
           // A refresh skips reading the cache but still updates it. Failed metrics stay uncached.
+          const cacheTtlMs = timeseriesCache.ttlForInterval(resolvedRange.intervalSeconds, rangeComplete);
           Object.entries(result).forEach(([metric, data]) => {
-            timeseriesCache.set(cacheScopeClusterId, [metric], resolvedRange.cacheKey, data, requestedAt);
+            timeseriesCache.set(cacheScopeClusterId, [metric], resolvedRange.cacheKey, data, requestedAt, cacheTtlMs);
           });
 
           return { metrics: result, errors };

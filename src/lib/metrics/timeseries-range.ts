@@ -180,6 +180,16 @@ export function getBucketIntervalSeconds(durationMs: number): number {
   return 6 * 60 * 60;
 }
 
+// The time zone is part of the cache and request-sharing keys. Accept only real zones, in their
+// canonical spelling, so a caller cannot create unlimited distinct keys with arbitrary text.
+function canonicalTimeZone(value: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: value }).resolvedOptions().timeZone;
+  } catch {
+    throw new TimeseriesRangeError(`Invalid time zone: ${value.slice(0, 64)}`);
+  }
+}
+
 export function resolveTimeseriesRange(params: {
   mode?: string | null;
   preset?: string | null;
@@ -189,7 +199,7 @@ export function resolveTimeseriesRange(params: {
   timezone?: string | null;
   now?: Date;
 }): ResolvedTimeseriesRange {
-  const timezone = params.timezone || DEFAULT_TIMEZONE;
+  const timezone = canonicalTimeZone(params.timezone || DEFAULT_TIMEZONE);
   const now = params.now ?? new Date();
 
   if (params.mode === "absolute" || params.from || params.to) {

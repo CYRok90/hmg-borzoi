@@ -14,7 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Changed
 
-- Reduce the ClickHouse load of cluster detail charts: charts that read `system.metric_log` or `system.query_log` share queries instead of running one each, the first load of a tab uses the timeseries cache, and a manual refresh updates it.
+- Reduce the ClickHouse load of cluster detail charts: charts that read `system.metric_log` or `system.query_log` share queries instead of running one each, the first load of a tab uses the timeseries cache, and a manual refresh updates it. Charts that read `system.asynchronous_metric_log` (memory, disk, replication) share one query as well, chart queries stop on the server after a time limit and use at most 4 threads (retried without these settings if the account may not change them), at most 3 chart queries per cluster and user run at once and extra ones wait in a bounded queue, and finished time ranges are cached for up to 10 minutes.
 
 ### Fixed
 
